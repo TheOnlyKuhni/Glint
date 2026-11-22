@@ -36,6 +36,10 @@ final class VideoEditorState: ObservableObject {
 /// and a timeline with a zoom track and the clip's thumbnails underneath.
 final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
     private static var open: [VideoEditorWindowController] = []
+    /// The editor window open on `url` (the video editor's or the GIF trimmer's).
+    static func window(editing url: URL) -> NSWindow? {
+        open.first { $0.sourceFile == url }?.window ?? GIFTrimmer.window(editing: url)
+    }
     static var hasOpenEditors: Bool { !open.isEmpty }
 
     let project: VideoProject

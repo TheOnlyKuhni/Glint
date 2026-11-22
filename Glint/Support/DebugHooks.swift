@@ -15,6 +15,7 @@ import ScreenCaptureKit
 ///     glint://debug-scroll?x=…&y=…&dy=300   (scrolls the scroll view there; down is positive)
 ///     glint://debug-resize?w=…&h=…   (the window's size; "min" for its minimum)
 ///     glint://debug-screenshot?path=/tmp/x.png   (the main display, Glint's windows included)
+///     glint://debug-viewshot?path=/tmp/x.png[&win=]   (a window's content drawn offscreen, also when it's hidden)
 ///     glint://debug-film?dir=/tmp/f&x=&y=&w=&h=&seconds=2&fps=30   (frames of a rect, for animations)
 ///     glint://debug-ocr?path=/tmp/qr.png   (Capture Text on an image file: copy + toast)
 ///     glint://debug-action?sel=undo:   (a menu action through the window's responder chain, e.g. undo:, redo:)
@@ -28,7 +29,8 @@ import ScreenCaptureKit
 ///     glint://debug-drag?…&hold=1   (no mouse-up at the end), glint://debug-mouseup?x=&y=
 ///     glint://debug-capture-area?x=&y=&w=&h=   (the capture flow for a rect, no selection UI)
 ///     glint://debug-capture-window?id=   (window capture of a CGWindowID)
-///     glint://debug-record?x=&y=&w=&h=&seconds=3&mode=video|gif|studio   (a recording of a rect, no selection UI)
+///     glint://debug-record?x=&y=&w=&h=&seconds=3&mode=video|gif|studio[&cx=&cy=]   (a recording of a rect, no selection UI;
+///         cx, cy: a click highlight there, global points, 1 s in)
 ///
 /// Each accepts `win=<window number>`; the default is Glint's frontmost regular window.
 enum DebugHooks {
@@ -78,7 +80,8 @@ enum DebugHooks {
         if command == "debug-record", let screen = NSScreen.main {
             let mode: RecordMode = query["mode"] == "gif" ? .gif : query["mode"] == "studio" ? .studio : .video
             let r = query["full"] == "1" ? screen.cgFrame : rect()
-            RecordingController.shared.debugRecord(rect: r, screen: screen, mode: mode, seconds: Double(query["seconds"] ?? "") ?? 3)
+            let click = query["cx"].flatMap(Double.init).map { CGPoint(x: $0, y: Double(query["cy"] ?? "") ?? 0) }
+            RecordingController.shared.debugRecord(rect: r, screen: screen, mode: mode, seconds: Double(query["seconds"] ?? "") ?? 3, click: click)
             return true
         }
         if command == "debug-film", let dir = query["dir"] {
@@ -159,6 +162,11 @@ enum DebugHooks {
             NSPoint(x: Double(query[x] ?? "") ?? 0, y: window.frame.height - (Double(query[y] ?? "") ?? 0))
         }
         switch command {
+        case "debug-viewshot":
+            if let view = window.contentView, let path = query["path"], let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            }
         case "debug-state":
             glintLog((window.windowController as? VideoEditorWindowController)?.debugState ?? "no video editor")
         case "debug-mouseup":

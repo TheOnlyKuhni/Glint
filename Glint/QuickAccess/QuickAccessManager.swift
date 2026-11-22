@@ -12,6 +12,8 @@ final class QuickAccessManager {
         var hover = HoverState()
         /// The screenshot editor this card is open in (recordings are found by their file).
         weak var editor: AnnotateWindowController?
+        /// Swiped away while open in an editor: the card goes once the editor has closed.
+        var closesWithEditor = false
         init(item: CaptureItem, panel: QuickAccessPanel) { self.item = item; self.panel = panel }
     }
 
@@ -382,9 +384,16 @@ final class QuickAccessManager {
     /// capturing (activating Glint would otherwise bring them forward and raise them over everything).
     private var captureFront: (app: NSRunningApplication, window: Int)?
 
+    /// The app in front when a capture's overlay came up, and Glint's titled windows then (editors, Settings).
+    private var appBeforeCapture: NSRunningApplication?
+    private var windowsBeforeCapture: Set<Int> = []
+
     /// Activates Glint for a capture overlay (it needs the keyboard) without bringing the editors forward.
     func activateForCapture() {
         captureFront = nil
+        let front = NSWorkspace.shared.frontmostApplication
+        appBeforeCapture = front == .current ? nil : front
+        windowsBeforeCapture = Self.titledWindows
         if let app = NSWorkspace.shared.frontmostApplication, app != .current,
            NSApp.windows.contains(where: { $0.isVisible && Self.isEditor($0) }),
            let window = Self.frontWindow(of: app.processIdentifier) {
@@ -395,9 +404,26 @@ final class QuickAccessManager {
     }
 
     /// After a screenshot: the keyboard goes back to the app that was in front, and the editors stay behind it.
+    /// Also without editors: the window clicked next works on the first click, and the Quick Access card (a
+    /// non-activating panel) still takes clicks and hovers while Glint is in the background. Something the capture
+    /// opened itself (the editor, a prompt) keeps Glint in front.
     func captureEnded() {
-        guard let front = captureFront else { return }
-        if NSApp.isActive { front.app.activate() } else { captureFront = nil; updateLevels() }
+        let previous = appBeforeCapture, before = windowsBeforeCapture
+        appBeforeCapture = nil
+        windowsBeforeCapture = []
+        // A turn later: an editor the capture opens (Quick Access "open editor after capture") is on screen by then.
+        DispatchQueue.main.async { [self] in
+            let opened = NSApp.modalWindow != nil || !Self.titledWindows.subtracting(before).isEmpty
+            if let front = captureFront {
+                if NSApp.isActive, !opened { front.app.activate() } else { captureFront = nil; updateLevels() }
+                return
+            }
+            if NSApp.isActive, !opened, let previous, !previous.isTerminated { previous.activate() }
+        }
+    }
+
+    private static var titledWindows: Set<Int> {
+        Set(NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) }.map(\.windowNumber))
     }
 
     /// The frontmost normal window of an app.
@@ -457,6 +483,7 @@ final class QuickAccessManager {
     }
 
     private func editingEnded(_ entry: Entry) {
+        if entry.closesWithEditor { close(entry); return }
         entry.hover.isEditing = false
         entry.editor = nil
         restartTimers()
@@ -464,6 +491,7 @@ final class QuickAccessManager {
 
     /// The editor produced a new version: it takes the card's place in the stack.
     private func replace(_ entry: Entry, with item: CaptureItem) {
+        if entry.closesWithEditor { close(entry); return }  // saved while closing: it's in the history
         guard entries.contains(where: { $0 === entry }) else { show(item); return }
         close(entry)
         show(item)
@@ -505,10 +533,35 @@ final class QuickAccessManager {
     /// Dragged or swiped toward the screen edge: like the close button. If a recording's close is cancelled, the card
     /// slides back.
     private func dismiss(_ entry: Entry) {
+        if entry.hover.isEditing { dismissEditing(entry); return }
         closeRequested(entry)
         if entries.contains(where: { $0 === entry }) {
             entry.panel.alphaValue = 1
             layout(appearing: nil)
+        }
+    }
+
+    /// A card that's open in an editor: swiping it away closes the editor as its close button would (unsaved changes
+    /// are asked about first), then the card. Cancel keeps both; the card slides back.
+    private func dismissEditing(_ entry: Entry) {
+        let window = entry.item.isRecording ? VideoEditorWindowController.window(editing: entry.item.fileURL) : entry.editor?.window
+        guard let window, window.isVisible else { close(entry); return }
+        entry.closesWithEditor = true
+        entry.panel.alphaValue = 1
+        layout(appearing: nil)
+        NSApp.bringToFront()
+        window.makeKeyAndOrderFront(nil)
+        window.performClose(nil)
+        guard entries.contains(where: { $0 === entry }), window.isVisible else { return }
+        if window.attachedSheet != nil {
+            // The video editor asks in a sheet: Cancel there keeps the editor (and the card).
+            var token: NSObjectProtocol?
+            token = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { _ in
+                if let token { NotificationCenter.default.removeObserver(token) }
+                DispatchQueue.main.async { if window.isVisible { entry.closesWithEditor = false } }
+            }
+        } else {
+            entry.closesWithEditor = false  // the close was cancelled
         }
     }
 

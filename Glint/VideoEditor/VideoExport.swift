@@ -24,13 +24,23 @@ enum VideoExportFormat: CaseIterable {
 
 /// Renders the edit to an H.264 movie: composed frames through the frame renderer at the chosen size and bitrate,
 /// audio (with the volume) as AAC.
+/// H.264 bitrates for screen content: mostly flat areas and sharp text that change little from frame to frame, so it
+/// needs far fewer bits than camera video. More frames per second add less than their share (each frame differs less
+/// from the one before), so the rate grows with the frame rate's 0.6th power instead of linearly.
+enum VideoBitrate {
+    static func screen(size: CGSize, frameRate: Double, bitsPerPixel: Double) -> Double {
+        let fps = min(max(frameRate, 1), 60)
+        return max(1_000_000, Double(size.width * size.height) * 30 * pow(fps / 30, 0.6) * bitsPerPixel)
+    }
+}
+
 enum VideoExporter {
     static let qualityNames = ["Low", "Medium", "High", "Best"]
-    /// Bits per pixel per frame for each quality.
-    private static let bitsPerPixel: [Double] = [0.04, 0.08, 0.14, 0.24]
+    /// Bits per pixel per frame for each quality (at 30 fps; see `VideoBitrate`).
+    private static let bitsPerPixel: [Double] = [0.025, 0.045, 0.07, 0.12]
 
     static func bitrate(size: CGSize, frameRate: Double, quality: Int) -> Double {
-        Double(size.width * size.height) * min(frameRate, 60) * bitsPerPixel[min(max(quality, 0), 3)]
+        VideoBitrate.screen(size: size, frameRate: frameRate, bitsPerPixel: bitsPerPixel[min(max(quality, 0), 3)])
     }
 
     static func estimatedBytes(project: VideoProject, scale: CGFloat, quality: Int, includeAudio: Bool) -> Double {

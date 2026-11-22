@@ -127,15 +127,8 @@ struct RecordPanel: View {
             SizeField(value: Int(model.size.width)) { model.actions?.resize(CGSize(width: CGFloat($0), height: model.size.height)) }
             Text("×").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
             SizeField(value: Int(model.size.height)) { model.actions?.resize(CGSize(width: model.size.width, height: CGFloat($0))) }
-            Button { model.actions?.fullScreen() } label: {
-                Image(systemName: model.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.system(size: 7, weight: .bold))
-                    .foregroundStyle(.white).frame(width: 15, height: 15)
-                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .strokeBorder(Color(red: 0x3E / 255.0, green: 0x3E / 255.0, blue: 0x3F / 255.0), lineWidth: 1))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PanelPressStyle()).help("Toggle fullscreen")
+            FullScreenToggle(isFullScreen: model.isFullScreen, size: CGSize(width: 15, height: 15), glyph: 7,
+                             line: Color(red: 0x3E / 255.0, green: 0x3E / 255.0, blue: 0x3F / 255.0)) { model.actions?.fullScreen() }
         }
     }
 

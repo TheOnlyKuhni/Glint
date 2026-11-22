@@ -121,6 +121,7 @@ enum TextCapture {
             guard let result = await withCheckedContinuation({ cont in overlay.begin { cont.resume(returning: $0) } }) else {
                 glintLog("ocr: no selection"); CLIReply.cancelled(); return
             }
+            defer { QuickAccessManager.shared.captureEnded() }
             let rect: CGRect
             switch result.target {
             case .area(let r): rect = r

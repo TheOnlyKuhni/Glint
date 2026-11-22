@@ -60,7 +60,7 @@ final class CaptureCoordinator {
             let hideIcons = Defaults[Prefs.hideDesktopIconsWhileCapturing] && !DesktopIconsHider.shared.isHidingIcons
             if hideIcons { await DesktopIconsHider.shared.hideAndWait() }
             let freeze = Defaults[Prefs.freezeScreen]
-            let needsSnapshot = freeze || (Defaults[Prefs.showMagnifier] && Defaults[Prefs.crosshairMode] != .disabled)
+            let needsSnapshot = freeze || MagnifierView.isEnabled
             let snapshots = needsSnapshot ? await ScreenCapturer.snapshotAllScreens() : [:]
 
             let overlay = SelectionOverlay(mode: mode, snapshots: snapshots, showsSnapshot: freeze)

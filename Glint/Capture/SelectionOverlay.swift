@@ -308,7 +308,7 @@ private final class SelectionView: NSView {
         self.overlay = overlay
         self.screen = screen
         self.snapshot = snapshot
-        magnifier = (Defaults[Prefs.showMagnifier] && snapshot != nil) ? MagnifierView(image: snapshot!, scale: screen.backingScaleFactor) : nil
+        magnifier = (MagnifierView.isEnabled && snapshot != nil) ? MagnifierView(image: snapshot!, scale: screen.backingScaleFactor) : nil
         hint = CaptureHintView(text: overlay.hintText)
         super.init(frame: CGRect(origin: .zero, size: screen.frame.size))
         wantsLayer = true
@@ -656,51 +656,4 @@ final class SizeLabelView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-}
-
-/// Pixel loupe drawn from the frozen snapshot.
-private final class MagnifierView: NSView {
-    private let image: CGImage
-    private let scale: CGFloat
-    private let pixelsAcross = 15
-    private let zoom: CGFloat = 8
-    var center: CGPoint = .zero { didSet { needsDisplay = true } }
-
-    init(image: CGImage, scale: CGFloat) {
-        self.image = image
-        self.scale = scale
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.masksToBounds = true
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.8).cgColor
-        layer?.borderWidth = 1.5
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override var isFlipped: Bool { true }
-    override var fittingSize: NSSize { NSSize(width: CGFloat(pixelsAcross) * zoom, height: CGFloat(pixelsAcross) * zoom) }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let half = pixelsAcross / 2
-        let px = Int((center.x * scale).rounded(.down)), py = Int((center.y * scale).rounded(.down))
-        let crop = CGRect(x: px - half, y: py - half, width: pixelsAcross, height: pixelsAcross)
-        NSColor.black.setFill()
-        bounds.fill()
-        if let piece = image.cropping(to: crop.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))) {
-            ctx.interpolationQuality = .none
-            let dx = CGFloat(max(0, -crop.minX)) * zoom, dy = CGFloat(max(0, -crop.minY)) * zoom
-            let target = CGRect(x: dx, y: dy, width: CGFloat(piece.width) * zoom, height: CGFloat(piece.height) * zoom)
-            NSImage(cgImage: piece, size: .zero).draw(in: target, from: .zero, operation: .copy, fraction: 1,
-                                                      respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
-        }
-        // Center pixel outline.
-        let c = CGRect(x: CGFloat(half) * zoom, y: CGFloat(half) * zoom, width: zoom, height: zoom)
-        NSColor.white.setStroke()
-        let path = NSBezierPath(rect: c.insetBy(dx: 0.5, dy: 0.5))
-        path.lineWidth = 1
-        path.stroke()
-    }
 }

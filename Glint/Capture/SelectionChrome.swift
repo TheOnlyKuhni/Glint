@@ -135,3 +135,73 @@ enum ScrollPassThrough {
         cg.postToPid(target.pid)
     }
 }
+
+/// Pixel loupe beside the pointer, drawn from a snapshot of the screen (the screenshot overlay and the area pickers
+/// for recording, scrolling capture and All-In-One; shown with the guide lines). The center pixel's outline is black
+/// over light pixels and white over dark ones, with a thin opposite halo so it reads on any color.
+final class MagnifierView: NSView {
+    private let image: CGImage
+    private let scale: CGFloat
+    private let pixelsAcross = 15
+    private let zoom: CGFloat = 8
+    var center: CGPoint = .zero { didSet { if center != oldValue { needsDisplay = true } } }
+
+    /// Whether the overlays show one: Settings → Screenshots → Show magnifier (it needs the crosshair).
+    static var isEnabled: Bool { Defaults[Prefs.showMagnifier] && Defaults[Prefs.crosshairMode] != .disabled }
+
+    init(image: CGImage, scale: CGFloat) {
+        self.image = image
+        self.scale = scale
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.masksToBounds = true
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.8).cgColor
+        layer?.borderWidth = 1.5
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var fittingSize: NSSize { NSSize(width: CGFloat(pixelsAcross) * zoom, height: CGFloat(pixelsAcross) * zoom) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let half = pixelsAcross / 2
+        let px = Int((center.x * scale).rounded(.down)), py = Int((center.y * scale).rounded(.down))
+        let crop = CGRect(x: px - half, y: py - half, width: pixelsAcross, height: pixelsAcross)
+        NSColor.black.setFill()
+        bounds.fill()
+        if let piece = image.cropping(to: crop.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))) {
+            ctx.interpolationQuality = .none
+            let dx = CGFloat(max(0, -crop.minX)) * zoom, dy = CGFloat(max(0, -crop.minY)) * zoom
+            let target = CGRect(x: dx, y: dy, width: CGFloat(piece.width) * zoom, height: CGFloat(piece.height) * zoom)
+            NSImage(cgImage: piece, size: .zero).draw(in: target, from: .zero, operation: .copy, fraction: 1,
+                                                      respectFlipped: true, hints: [.interpolation: NSImageInterpolation.none.rawValue])
+        }
+        // Center pixel outline, contrasting with the pixel it marks.
+        let light = Self.luminance(of: image, x: px, y: py) > 0.55
+        let c = CGRect(x: CGFloat(half) * zoom, y: CGFloat(half) * zoom, width: zoom, height: zoom)
+        let halo = NSBezierPath(rect: c.insetBy(dx: -0.5, dy: -0.5))
+        halo.lineWidth = 1
+        (light ? NSColor.white : NSColor.black).withAlphaComponent(0.6).setStroke()
+        halo.stroke()
+        let path = NSBezierPath(rect: c.insetBy(dx: 0.5, dy: 0.5))
+        path.lineWidth = 1
+        (light ? NSColor.black : NSColor.white).setStroke()
+        path.stroke()
+    }
+
+    /// Relative luminance (0…1) of the image's pixel at `x`, `y` (pixels, top-left origin); 0 off the image.
+    private static func luminance(of image: CGImage, x: Int, y: Int) -> CGFloat {
+        guard x >= 0, y >= 0, x < image.width, y < image.height,
+              let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return 0 }
+        var rgba = [UInt8](repeating: 0, count: 4)
+        guard let ctx = CGContext(data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+        ctx.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return (0.2126 * CGFloat(rgba[0]) + 0.7152 * CGFloat(rgba[1]) + 0.0722 * CGFloat(rgba[2])) / 255
+    }
+}

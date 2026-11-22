@@ -214,6 +214,103 @@ private struct TileButton<Label: View>: View {
     }
 }
 
+/// A sidebar section: a hairline above it, the header (gray title, value on the right), then its controls.
+struct SidebarSection<Content: View>: View {
+    let title: String?
+    var value: String?
+    let content: Content
+
+    init(_ title: String?, value: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.value = value
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title { InspectorHeader(title, value: value).padding(.top, 6) }
+            content
+        }
+        .sectionBreak()
+    }
+}
+
+extension View {
+    /// Starts a new group in a sidebar: a hairline above it, with even room on both sides.
+    func sectionBreak() -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Rectangle().fill(W.line).frame(height: 1).padding(.top, 14).padding(.bottom, 8)
+            self
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A drop-down in the sidebar's look: a dark box with the current choice and up/down chevrons, hover lightens it.
+struct SidebarMenu<Content: View>: View {
+    let title: String
+    let help: String
+    @ViewBuilder let content: () -> Content
+    @State private var hovering = false
+
+    var body: some View {
+        Menu(content: content) {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(.white).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Color(white: 0.55))
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity).frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hovering ? Color(white: 0.21) : W.box))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .frame(maxWidth: .infinity)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .onHover { hovering = $0 }
+        .help(help)
+    }
+}
+
+/// The bottom of Crop and Resize: the result's size (if any) over Cancel and the blue apply button.
+private struct SidebarFooter: View {
+    let result: String?
+    let resultTitle: String
+    let resultHelp: String
+    let cancelHelp: String
+    let cancel: () -> Void
+    let applyTitle: String
+    let applyHelp: String
+    let apply: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let result {
+                HStack {
+                    Text(resultTitle).font(.system(size: 12.5)).foregroundStyle(Color(white: 0.62))
+                    Spacer()
+                    Text(result).font(.system(size: 12.5, weight: .semibold)).monospacedDigit().foregroundStyle(.white)
+                }
+                .padding(.horizontal, 8)
+                .help(resultHelp)
+            }
+            HStack(spacing: 8) {
+                TileButton(selected: false, height: 32, help: cancelHelp, action: cancel) {
+                    Text("Cancel").font(.system(size: 13.5, weight: .medium))
+                }
+                TileButton(selected: true, height: 32, help: applyHelp, action: apply) {
+                    Text(applyTitle).font(.system(size: 13.5, weight: .semibold))
+                }
+            }
+        }
+        .padding(14)
+        .overlay(alignment: .top) { Rectangle().fill(W.line).frame(height: 1) }
+    }
+}
+
 // MARK: Annotate
 
 /// Annotate mode: the options of the tool picked in the toolbar, or of the selected object.
@@ -224,7 +321,8 @@ struct AnnotateOptionsPanel: View {
     private var tool: AnnotateTool { doc.selected.map { AnnotateTool(drawing: $0.kind) } ?? doc.tool }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // One group per kind of setting, each under a hairline: color, size, style (with what belongs to it), extras.
+        VStack(alignment: .leading, spacing: 0) {
             if let selected = doc.selected, case .image = selected.kind {
                 PanelTitle(title: "Selected Image", subtitle: "Drag it to move it, drag its corners to resize it. ⌫ removes it.")
             } else {
@@ -233,21 +331,28 @@ struct AnnotateOptionsPanel: View {
             }
             if tool == .select, doc.selected == nil {
                 InfoBox { Text("Pick a tool in the toolbar to draw, or click an object to change its color, size and style.") }
+                    .padding(.top, 8)
             }
-            if hasColor { colorSection }
-            if tool == .text { fontSizeSection }
-            if hasThickness { thicknessSection }
-            styleSection
-            if tool == .redact { redactTextOnlySection; if doc.redactMode.hasStrength { amountSection } }
-            if tool == .spotlight { spotlightSection }
-            if tool == .magnifier { magnifierSection }
-            if HandDrawn.tools.contains(tool) { handDrawnSection }
-            if tool == .counter { counterSection }
-            if tool == .emoji { emojiSection }
+            if hasColor { colorSection.sectionBreak() }
+            if tool == .text { fontSizeSection.sectionBreak() }
+            if hasThickness { thicknessSection.sectionBreak() }
+            if hasStyle {
+                VStack(alignment: .leading, spacing: 10) {
+                    styleSection
+                    if tool == .redact { redactTextOnlySection; if doc.redactMode.hasStrength { amountSection } }
+                }
+                .sectionBreak()
+            }
+            if tool == .spotlight { spotlightSection.sectionBreak() }
+            if tool == .magnifier { magnifierSection.sectionBreak() }
+            if HandDrawn.tools.contains(tool) { handDrawnSection.sectionBreak() }
+            if tool == .counter { counterSection.sectionBreak() }
+            if tool == .emoji { emojiSection.sectionBreak() }
         }
     }
 
     private var hasColor: Bool { tool.usesColor }
+    private var hasStyle: Bool { [.arrow, .text, .redact, .spotlight, .counter].contains(tool) }
 
     private static let emojis = ["👍", "👎", "👀", "✅", "❌", "⚠️", "❗️", "❓", "💡", "🔥", "⭐️", "❤️",
                                  "😀", "😂", "😍", "🤔", "😮", "😢", "😡", "🎉", "🙏", "👏", "💯", "🚀",
@@ -644,10 +749,13 @@ private struct AddImagePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             PanelTitle(title: "Add Image", subtitle: "Put another screenshot or an image on top of this one.")
-            BigActionButton(symbol: "camera.viewfinder", title: "Take Screenshot", shortcut: "⇧⌘I",
-                            help: "Capture an area of the screen and add it", action: actions.takeScreenshot)
-            BigActionButton(symbol: "folder", title: "Choose From File…", shortcut: "⌘I",
-                            help: "Add an image file", action: actions.chooseImage)
+            VStack(spacing: 10) {
+                BigActionButton(symbol: "camera.viewfinder", title: "Take Screenshot", shortcut: "⇧⌘I",
+                                help: "Capture an area of the screen and add it", action: actions.takeScreenshot)
+                BigActionButton(symbol: "folder", title: "Choose From File…", shortcut: "⌘I",
+                                help: "Add an image file", action: actions.chooseImage)
+            }
+            .sectionBreak()
             InfoBox { Text("The image is added as an object: drag it to move it, drag its corners to resize it. The canvas grows to fit it.") }
                 .padding(.top, 6)
         }
@@ -685,9 +793,9 @@ private struct BigActionButton: View {
 
 // MARK: Crop
 
-/// Crop mode: which part of the screenshot to keep. In the order it's used: rotate or flip first, then the frame's
-/// shape (ratio, snapping), the fill where it reaches past the screenshot, and the size that's kept; Cancel or Crop at
-/// the bottom. Changing the number of pixels is Resize mode's job. Explanations are tooltips.
+/// Crop mode: which part of the screenshot to keep. The frame's shape first (ratio, snapping), then the fill where it
+/// reaches past the screenshot, then rotating and flipping; at the bottom the size that's kept, over Cancel and Crop.
+/// Changing the number of pixels is Resize mode's job. Explanations are tooltips.
 private struct CropPanel: View {
     @Bindable var state: CropState
     let doc: AnnotationDocument
@@ -701,93 +809,90 @@ private struct CropPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 0) {
                     PanelTitle(title: "Crop", subtitle: "Drag the frame or its handles to choose the part to keep. Past the screenshot's edge adds room around it.")
-                    HStack(spacing: 6) {
-                        TileButton(selected: false, height: 32, help: "Rotate 90° (annotations turn along)", action: actions.rotate) {
-                            Label("Rotate", systemImage: "rotate.right").font(.system(size: 12.5, weight: .medium))
-                        }
-                        TileButton(selected: doc.isFlipped, height: 32, help: doc.isFlipped ? "Flipped: flip back" : "Mirror horizontally (annotations go along)",
-                                   action: actions.flip) {
-                            Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right").font(.system(size: 12.5, weight: .medium))
-                        }
-                    }
-                    .padding(.top, 4)
-                    divider
 
-                    InspectorHeader("Aspect ratio")
-                    Picker("", selection: Binding(get: { state.ratio }, set: { actions.setCropRatio($0) })) {
-                        ForEach([CropState.Ratio.freeform, .original, .square]) { Text(title($0)).tag($0) }
-                        Divider()
-                        ForEach(Self.landscape) { Text(title($0)).tag($0) }
-                        Divider()
-                        ForEach(Self.portrait) { Text(title($0)).tag($0) }
-                        Divider()
-                        Text("Custom Ratio…").tag(CropState.Ratio.customRatio)
-                    }
-                    .labelsHidden()
-                    .help("The crop frame's shape (Freeform: any)")
-                    if state.ratio == .customRatio {
-                        HStack(spacing: 8) {
-                            Text("Custom ratio").font(.system(size: 12.5)).foregroundStyle(Color(white: 0.62))
-                            Spacer()
-                            HStack(spacing: 0) {
-                                CropRatioField(state: state, width: true)
-                                Text(verbatim: ":").font(.system(size: 13, weight: .medium)).foregroundStyle(Color(white: 0.55))
-                                CropRatioField(state: state, width: false)
+                    SidebarSection("Aspect ratio") {
+                        SidebarMenu(title: state.ratio.title,
+                                    help: "The crop frame's shape (Freeform: any)") {
+                            ForEach([CropState.Ratio.freeform, .original, .square]) { ratioItem($0) }
+                            Divider()
+                            ForEach(Self.landscape) { ratioItem($0) }
+                            Divider()
+                            ForEach(Self.portrait) { ratioItem($0) }
+                            Divider()
+                            Toggle("Custom Ratio…", isOn: Binding(get: { state.ratio == .customRatio },
+                                                                  set: { if $0 { actions.setCropRatio(.customRatio) } }))
+                        }
+                        if state.ratio == .customRatio {
+                            HStack(spacing: 8) {
+                                Text("Custom ratio").font(.system(size: 12.5)).foregroundStyle(Color(white: 0.62))
+                                Spacer()
+                                HStack(spacing: 0) {
+                                    CropRatioField(state: state, width: true)
+                                    Text(verbatim: ":").font(.system(size: 13, weight: .medium)).foregroundStyle(Color(white: 0.55))
+                                    CropRatioField(state: state, width: false)
+                                }
+                                .padding(.horizontal, 6)
+                                .frame(height: 28)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(W.box))
+                                .help("Aspect ratio, e.g. 16 : 9 (Return or a click elsewhere applies it; the side you edit changes)")
                             }
-                            .padding(.horizontal, 6)
-                            .frame(height: 28)
-                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(W.box))
-                            .help("Aspect ratio, e.g. 16 : 9 (Return or a click elsewhere applies it; the side you edit changes)")
+                            .transition(.opacity)
                         }
-                        .transition(.opacity)
+                        Toggle(isOn: $state.snapToEdges) {
+                            Text("Snap to edges").font(.system(size: 13.5)).foregroundStyle(.white)
+                        }
+                        .toggleStyle(BlueSwitch())
+                        .padding(.top, 2)
+                        .help("The frame snaps to the screenshot's edges and middle. Hold ⌘ while dragging to stop snapping for a moment.")
                     }
-                    Toggle(isOn: $state.snapToEdges) {
-                        Text("Snap to edges").font(.system(size: 13.5)).foregroundStyle(.white)
-                    }
-                    .toggleStyle(BlueSwitch())
-                    .padding(.top, 4)
-                    .help("The frame snaps to the screenshot's edges and middle. Hold ⌘ while dragging to stop snapping for a moment.")
-                    divider
 
-                    InspectorHeader("Fill around the screenshot", value: isCustom ? "Custom" : state.fill.title)
-                    HStack(spacing: 10) {
-                        ForEach(Self.fills, id: \.title) { fill in
-                            fillDot(fill)
+                    SidebarSection("Fill around the screenshot", value: isCustom ? "Custom" : state.fill.title) {
+                        HStack(spacing: 0) {
+                            ForEach(Self.fills, id: \.title) { fill in
+                                fillDot(fill).frame(maxWidth: .infinity)
+                            }
+                            Button(action: actions.customCropFill) {
+                                Image(nsImage: SwatchImage.colorWheel(diameter: 22)).resizable().frame(width: 26, height: 26)
+                                    .overlay(Circle().strokeBorder(isCustom ? W.blue : .clear, lineWidth: 2).padding(-3))
+                            }
+                            .buttonStyle(HoverButtonStyle(lift: 1.12))
+                            .help("Custom color…")
+                            .frame(maxWidth: .infinity)
                         }
-                        Button(action: actions.customCropFill) {
-                            Image(nsImage: SwatchImage.colorWheel(diameter: 22)).resizable().frame(width: 26, height: 26)
-                                .overlay(Circle().strokeBorder(isCustom ? W.blue : .clear, lineWidth: 2).padding(-3))
-                        }
-                        .buttonStyle(HoverButtonStyle(lift: 1.12))
-                        .help("Custom color…")
+                        .help("Shows where the frame reaches past the screenshot")
                     }
-                    .help("Shows where the frame reaches past the screenshot")
-                    divider
 
-                    // What's kept, in pixels (Resize changes the number of pixels afterwards).
-                    InspectorHeader("Kept area", value: "\(Int(state.outputPixels.width.rounded())) × \(Int(state.outputPixels.height.rounded())) px")
-                        .help("The size of the part inside the frame. To make the whole image bigger or smaller, use Resize.")
+                    SidebarSection("Rotate & flip") {
+                        HStack(spacing: 6) {
+                            TileButton(selected: false, height: 32, help: "Rotate 90° (annotations turn along)", action: actions.rotate) {
+                                Label("Rotate", systemImage: "rotate.right").font(.system(size: 12.5, weight: .medium))
+                            }
+                            TileButton(selected: doc.isFlipped, height: 32, help: doc.isFlipped ? "Flipped: flip back" : "Mirror horizontally (annotations go along)",
+                                       action: actions.flip) {
+                                Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right").font(.system(size: 12.5, weight: .medium))
+                            }
+                        }
+                    }
                 }
                 .padding(EdgeInsets(top: 22, leading: 22, bottom: 16, trailing: 22))
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.never)
-            Rectangle().fill(W.line).frame(height: 1)
-            HStack(spacing: 8) {
-                TileButton(selected: false, height: 32, help: "Leave Crop without changes (Esc)", action: actions.cancelCrop) {
-                    Text("Cancel").font(.system(size: 13.5, weight: .medium))
-                }
-                TileButton(selected: true, height: 32, help: "Keep the part inside the frame (Return)", action: actions.applyCrop) {
-                    Text("Crop").font(.system(size: 13.5, weight: .semibold))
-                }
-            }
-            .padding(14)
+            // What's kept, in pixels (Resize changes the number of pixels afterwards), right over the button that keeps it.
+            SidebarFooter(result: "\(Int(state.outputPixels.width.rounded())) × \(Int(state.outputPixels.height.rounded())) px",
+                          resultTitle: "Kept area",
+                          resultHelp: "The size of the part inside the frame. To make the whole image bigger or smaller, use Resize.",
+                          cancelHelp: "Leave Crop without changes (Esc)", cancel: actions.cancelCrop,
+                          applyTitle: "Crop", applyHelp: "Keep the part inside the frame (Return)", apply: actions.applyCrop)
         }
+        .animation(.easeOut(duration: 0.15), value: state.ratio == .customRatio)
     }
 
-    private var divider: some View { Rectangle().fill(W.line).frame(height: 1).padding(.vertical, 6) }
+    private func ratioItem(_ ratio: CropState.Ratio) -> some View {
+        Toggle(title(ratio), isOn: Binding(get: { state.ratio == ratio }, set: { if $0 { actions.setCropRatio(ratio) } }))
+    }
 
     /// "16:9 · YouTube, X, LinkedIn video": where a shape is used, after it.
     private func title(_ ratio: CropState.Ratio) -> String {
@@ -820,7 +925,8 @@ private struct CropPanel: View {
 }
 
 /// Resize mode: how many pixels the whole screenshot has. Keep proportions scales it up or down evenly; off, width and
-/// height change on their own (stretch or squash). Cancel or Resize at the bottom.
+/// height change on their own (stretch or squash). The current and the new size side by side on top; Cancel or Resize
+/// at the bottom.
 private struct ResizePanel: View {
     @Bindable var state: CropState
     let actions: AnnotateSidebarActions
@@ -831,43 +937,67 @@ private struct ResizePanel: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 0) {
                     PanelTitle(title: "Resize", subtitle: "Make the whole screenshot bigger or smaller. To keep only part of it, use Crop.")
-                    InspectorHeader("Current size", value: pixels(current)).padding(.top, 4)
-                    Rectangle().fill(W.line).frame(height: 1).padding(.vertical, 6)
 
-                    InspectorHeader("New size", value: pixels(state.outputPixels))
-                    HStack(spacing: 6) {
-                        sizeField(width: true)
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Color(white: 0.45))
-                        sizeField(width: false)
+                    SidebarSection("Size") {
+                        HStack(spacing: 0) {
+                            sizeSummary("Current", pixels(current), highlighted: false)
+                            Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(white: 0.45))
+                                .frame(width: 26)
+                            sizeSummary("New", pixels(state.outputPixels), highlighted: true)
+                        }
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 12)
+                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(W.box))
                     }
-                    ChoiceButtons(titles: ["Pixels", "Percent"], selected: state.outputInPercent ? 1 : 0,
-                                  helps: ["Type the size in pixels", "Type the size in percent, e.g. 50% turns a Retina screenshot into standard size"]) {
-                        state.outputInPercent = $0 == 1
+
+                    SidebarSection("New size") {
+                        ChoiceButtons(titles: ["Pixels", "Percent"], selected: state.outputInPercent ? 1 : 0,
+                                      helps: ["Type the size in pixels", "Type the size in percent, e.g. 50% turns a Retina screenshot into standard size"]) {
+                            state.outputInPercent = $0 == 1
+                        }
+                        HStack(spacing: 4) {
+                            sizeField(width: true)
+                            // Linked while the proportions are kept (a click switches it, like the switch below).
+                            Button { state.lockOutputRatio.toggle() } label: {
+                                Image(systemName: state.lockOutputRatio ? "link" : "xmark")
+                                    .font(.system(size: state.lockOutputRatio ? 11 : 9, weight: .bold))
+                                    .foregroundStyle(state.lockOutputRatio ? W.blue : Color(white: 0.45))
+                                    .frame(width: 20, height: 30)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(HoverButtonStyle(lift: 1.15))
+                            .help(state.lockOutputRatio ? "Width and height change together (click to change them on their own)"
+                                                        : "Width and height change on their own (click to keep the proportions)")
+                            sizeField(width: false)
+                        }
+                        Toggle(isOn: $state.lockOutputRatio) {
+                            Text("Keep proportions").font(.system(size: 13.5)).foregroundStyle(.white)
+                        }
+                        .toggleStyle(BlueSwitch())
+                        .padding(.top, 2)
+                        .help("On: width and height change together, so the screenshot only gets bigger or smaller. Off: they change on their own, which stretches or squashes it.")
                     }
-                    Toggle(isOn: $state.lockOutputRatio) {
-                        Text("Keep proportions").font(.system(size: 13.5)).foregroundStyle(.white)
-                    }
-                    .toggleStyle(BlueSwitch())
-                    .padding(.top, 6)
-                    .help("On: width and height change together, so the screenshot only gets bigger or smaller. Off: they change on their own, which stretches or squashes it.")
                 }
                 .padding(EdgeInsets(top: 22, leading: 22, bottom: 16, trailing: 22))
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.never)
-            Rectangle().fill(W.line).frame(height: 1)
-            HStack(spacing: 8) {
-                TileButton(selected: false, height: 32, help: "Leave Resize without changes (Esc)", action: actions.cancelResize) {
-                    Text("Cancel").font(.system(size: 13.5, weight: .medium))
-                }
-                TileButton(selected: true, height: 32, help: "Give the screenshot the new size (Return)", action: actions.applyResize) {
-                    Text("Resize").font(.system(size: 13.5, weight: .semibold))
-                }
-            }
-            .padding(14)
+            SidebarFooter(result: nil, resultTitle: "", resultHelp: "",
+                          cancelHelp: "Leave Resize without changes (Esc)", cancel: actions.cancelResize,
+                          applyTitle: "Resize", applyHelp: "Give the screenshot the new size (Return)", apply: actions.applyResize)
         }
+    }
+
+    private func sizeSummary(_ title: String, _ value: String, highlighted: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.system(size: 11)).foregroundStyle(Color(white: 0.55))
+            Text(value).font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(highlighted ? Color.white : Color(white: 0.75))
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func sizeField(width: Bool) -> some View {

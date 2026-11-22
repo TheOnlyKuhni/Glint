@@ -6,7 +6,8 @@ import SwiftUI
 /// "Capture History": a blurred panel across the top of the screen with filter tabs, a "…" menu
 /// (Keep History, Clear History…) and a row of past captures, newest first. Hovering (or the arrow keys) selects one;
 /// clicking it restores it to Quick Access and closes the history; Return restores it and keeps the history open, so
-/// several can be brought back in a row. Right-click for more. Esc or a click outside closes it.
+/// several can be brought back in a row. ⌘-click marks captures; dragging one out drops the file (or all marked ones)
+/// into another app. Right-click for more. Esc (unmarks, then) or a click outside closes it.
 final class CaptureHistory {
     static let shared = CaptureHistory()
 
@@ -76,8 +77,12 @@ final class HistoryModel: ObservableObject {
     @Published var entries: [HistoryStore.Entry]
     @Published var filter: HistoryFilter = .all
     @Published var selected: URL?
-    /// ⌥ is held (drag-out is off then).
-    @Published var optionHeld = false
+    /// ⌘-clicked captures: dragged out (and restored with Return) together.
+    @Published var marked: Set<URL> = []
+    /// The thumbnail under the pointer (where a drag-out starts).
+    var hovered: URL?
+    /// Loaded thumbnails, for the drag images.
+    var thumbnails: [URL: NSImage] = [:]
     var actions: HistoryActions?
 
     init() {
@@ -97,6 +102,19 @@ final class HistoryModel: ObservableObject {
 
     var selectedEntry: HistoryStore.Entry? { visible.first { $0.fileURL == selected } }
 
+    /// The marked captures in the row's order.
+    var markedEntries: [HistoryStore.Entry] { visible.filter { marked.contains($0.fileURL) } }
+
+    func toggleMark(_ url: URL) {
+        if marked.contains(url) { marked.remove(url) } else { marked.insert(url) }
+    }
+
+    func setFilter(_ filter: HistoryFilter) {
+        self.filter = filter
+        marked = []
+        selected = visible.first?.fileURL
+    }
+
     func moveSelection(_ step: Int) {
         let list = visible
         guard !list.isEmpty else { return }
@@ -106,6 +124,7 @@ final class HistoryModel: ObservableObject {
 
     func reload() {
         entries = HistoryStore.shared.entries()
+        marked.formIntersection(entries.map(\.fileURL))
         if selectedEntry == nil { selected = visible.first?.fileURL }
     }
 }
@@ -188,8 +207,9 @@ struct HistoryActions {
 }
 
 /// Full-screen, transparent window above everything; the panel sits at the top.
-final class HistoryWindow: NSPanel, QLPreviewPanelDataSource {
+final class HistoryWindow: NSPanel, QLPreviewPanelDataSource, NSDraggingSource {
     private let model: HistoryModel
+    private var mouseDown: (event: NSEvent, url: URL)?
 
     /// The panel's frame in the window's top-left coordinates: 40pt from the screen's top and sides, 240pt tall.
     static func panelRect(in size: CGSize) -> CGRect { CGRect(x: 40, y: 40, width: size.width - 80, height: 240) }
@@ -212,20 +232,89 @@ final class HistoryWindow: NSPanel, QLPreviewPanelDataSource {
 
     override var canBecomeKey: Bool { true }
 
-    override func flagsChanged(with event: NSEvent) {
-        model.optionHeld = event.modifierFlags.contains(.option)
-        super.flagsChanged(with: event)
+    // MARK: Drag-out
+
+    /// A drag that starts on a thumbnail takes the file out (⌥ held: no drag, so an ⌥-click restore can't start one).
+    override func sendEvent(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            mouseDown = nil
+            if !event.modifierFlags.contains(.option), let url = model.hovered { mouseDown = (event, url) }
+        case .leftMouseDragged:
+            if let down = mouseDown {
+                let a = down.event.locationInWindow, b = event.locationInWindow
+                if hypot(b.x - a.x, b.y - a.y) > 4 {
+                    mouseDown = nil
+                    beginFileDrag(from: down.url, with: event)
+                    return
+                }
+            }
+        case .leftMouseUp:
+            mouseDown = nil
+        default:
+            break
+        }
+        super.sendEvent(event)
+    }
+
+    /// Drags `url`, or every marked capture when it's one of them. The history steps aside (fades out and lets the
+    /// pointer through) so the drop lands in the app underneath; it closes after a drop and comes back if cancelled.
+    private func beginFileDrag(from url: URL, with event: NSEvent) {
+        guard let view = contentView else { return }
+        let urls = model.marked.contains(url) ? model.markedEntries.map(\.fileURL) : [url]
+        guard !urls.isEmpty else { return }
+        let p = view.convert(event.locationInWindow, from: nil)
+        let items = urls.enumerated().map { i, url -> NSDraggingItem in
+            let pb = NSPasteboardItem()
+            pb.setString(url.absoluteString, forType: .fileURL)
+            // Older Cocoa and Electron apps still look for the legacy filenames type.
+            if urls.count == 1 { pb.setPropertyList([url.path], forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) }
+            let item = NSDraggingItem(pasteboardWriter: pb)
+            let image = model.thumbnails[url] ?? NSWorkspace.shared.icon(forFile: url.path)
+            let f = min(150 / max(image.size.width, 1), 106 / max(image.size.height, 1))
+            let size = CGSize(width: image.size.width * f, height: image.size.height * f)
+            let o = CGFloat(min(i, 4)) * 6
+            item.setDraggingFrame(CGRect(x: p.x - size.width / 2 + o, y: p.y - size.height / 2 + o, width: size.width, height: size.height),
+                                  contents: image)
+            return item
+        }
+        let session = view.beginDraggingSession(with: items, event: event, source: self)
+        session.animatesToStartingPositionsOnCancelOrFail = true
+        session.draggingFormation = .stack
+        ignoresMouseEvents = true
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 0 }
+    }
+
+    func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        [.copy, .generic, .link]
+    }
+
+    func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        ignoresMouseEvents = false
+        if operation.isEmpty {
+            NSAnimationContext.runAnimationGroup { $0.duration = 0.15; animator().alphaValue = 1 }
+            makeKeyAndOrderFront(nil)
+        } else {
+            // The app it was dropped on keeps the focus.
+            CaptureHistory.shared.close(restoreFocus: false)
+        }
     }
 
     override func keyDown(with event: NSEvent) {
         let entry = model.selectedEntry
         let cmd = event.modifierFlags.contains(.command)
         switch Int(event.keyCode) {
-        case 53: CaptureHistory.shared.close()
+        case 53: if model.marked.isEmpty { CaptureHistory.shared.close() } else { model.marked = [] }
         case 123: model.moveSelection(-1)
         case 124: model.moveSelection(1)
-        // Return restores the selection and keeps the history open (pick the next one with the arrow keys).
-        case 36, 76: if let entry { model.actions?.restore(entry, keepOpen: true) }
+        // Return restores the selection (or the marked captures) and keeps the history open (pick the next one with
+        // the arrow keys).
+        case 36, 76:
+            let marked = model.markedEntries
+            if !marked.isEmpty {
+                marked.forEach { model.actions?.restore($0, keepOpen: true) }
+                model.marked = []
+            } else if let entry { model.actions?.restore(entry, keepOpen: true) }
         case 49: if entry != nil { model.actions?.quickLook() }
         case 51, 117: if let entry { model.actions?.delete(entry, in: model) }
         case 8 where cmd: if let entry { model.actions?.copy(entry) }
@@ -280,7 +369,7 @@ struct HistoryPanel: View {
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             HStack(spacing: 13.5) {
                 ForEach(HistoryFilter.allCases, id: \.self) { filter in
-                    Button { model.filter = filter; model.selected = model.visible.first?.fileURL } label: {
+                    Button { model.setFilter(filter) } label: {
                         Text(filter.title)
                             .font(.system(size: 13))
                             .foregroundStyle(Color.white.opacity(model.filter == filter ? 1 : 0.85))
@@ -339,17 +428,25 @@ struct HistoryItem: View {
     @State private var duration: Double?
 
     private var isSelected: Bool { model.selected == entry.fileURL }
+    private var isMarked: Bool { model.marked.contains(entry.fileURL) }
 
     var body: some View {
         VStack(spacing: 0) {
             thumb
                 .frame(width: 185, height: 130)
-                .onHover { if $0 { model.selected = entry.fileURL } }
+                .onHover { hovering in
+                    if hovering {
+                        model.selected = entry.fileURL
+                        model.hovered = entry.fileURL
+                    } else if model.hovered == entry.fileURL {
+                        model.hovered = nil
+                    }
+                }
                 .onTapGesture {
+                    // ⌘-click marks (for dragging several out at once); a click restores.
+                    if NSEvent.modifierFlags.contains(.command) { model.toggleMark(entry.fileURL); return }
                     model.actions?.restore(entry, keepOpen: NSEvent.modifierFlags.contains(.option))
                 }
-                // Holding ⌥ turns dragging off (so an ⌥-click restore can't start an accidental drag).
-                .modifier(DragOut(url: entry.fileURL, enabled: !model.optionHeld))
                 .contextMenu { menu }
             ZStack {
                 if isSelected {
@@ -395,8 +492,20 @@ struct HistoryItem: View {
                 RoundedRectangle(cornerRadius: 13.5, style: .continuous)
                     .stroke(accent, lineWidth: 3)
                     .padding(-3.5)
-                    .opacity(isSelected ? 1 : 0)
+                    .opacity(isSelected || isMarked ? 1 : 0)
             )
+            .overlay(alignment: .topLeading) {
+                if isMarked {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, accent)
+                        .background(Circle().fill(.white).padding(3))
+                        .padding(7)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isMarked)
             if entry.isVideo || entry.isGIF {
                 // Recordings: a camera (or GIF) badge with the length, bottom left.
                 HStack(spacing: 5) {
@@ -421,6 +530,7 @@ struct HistoryItem: View {
         }
         .task(id: entry.fileURL) {
             thumbnail = await Self.thumbnail(entry.fileURL)
+            model.thumbnails[entry.fileURL] = thumbnail
             if entry.isVideo || entry.isGIF { duration = await Self.duration(entry.fileURL, gif: entry.isGIF) }
         }
     }
@@ -546,13 +656,4 @@ struct VisualEffect: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
-/// File drag-out, switched off while ⌥ is held.
-private struct DragOut: ViewModifier {
-    let url: URL
-    let enabled: Bool
-    func body(content: Content) -> some View {
-        if enabled { content.onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() } } else { content }
-    }
 }
