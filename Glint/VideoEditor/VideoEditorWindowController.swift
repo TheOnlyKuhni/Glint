@@ -641,7 +641,7 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
                 NSSound.beep()
                 return
             }
-            NSSharingServicePicker(items: [url]).show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
+            SharePicker.show(url, relativeTo: anchor.bounds, of: anchor, preferredEdge: .minY)
         }
     }
 

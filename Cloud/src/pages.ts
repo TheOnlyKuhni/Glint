@@ -23,6 +23,14 @@ const style = `
   .prose h1 { font-size: 24px; } .prose h2 { font-size: 16px; margin-top: 24px; color: var(--text); }
   footer { padding: 14px 16px; text-align: center; color: var(--dim); font-size: 12px; }
   footer a, .prose a, .card a { color: var(--dim); }
+  .choice { display: block; padding: 4px 0; color: var(--text); }
+  textarea, input[type=email] { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+                                background: var(--box); color: var(--text); font: inherit; }
+  button { padding: 7px 16px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font: inherit;
+           font-weight: 600; cursor: pointer; }
+  button:hover { filter: brightness(0.92); }
+  .hint { color: var(--dim); font-weight: normal; }
+  .problem { color: #ff8a80 !important; }
   .beta { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; }
 `;
 
@@ -49,7 +57,7 @@ ${body}
 }
 
 /** The share page: the capture, its name and size, Download and Report. */
-export function sharePage(row: Upload, origin: string, env: Env): string {
+export function sharePage(row: Upload, origin: string): string {
   const ext = row.name.split(".").pop()!.toLowerCase();
   const fileURL = `${origin}/${row.id}.${ext}`;
   const isVideo = row.content_type.startsWith("video/");
@@ -62,9 +70,7 @@ export function sharePage(row: Upload, origin: string, env: Env): string {
       ? `<video src="${fileURL}" controls playsinline preload="metadata"></video>`
       : `<img src="${fileURL}" srcset="${fileURL} ${row.scale}x" alt="${escape(row.name)}">`;
 
-  const report = env.REPORT_EMAIL
-    ? ` <a href="mailto:${escape(env.REPORT_EMAIL)}?subject=${encodeURIComponent(`Report: ${origin}/${row.id}`)}" title="Report this file">Report</a>`
-    : "";
+  const report = ` · <a href="/${row.id}/report" title="Report this file">Report</a>`;
 
   const og = [
     `<meta property="og:title" content="${escape(row.name)}">`,
@@ -86,7 +92,40 @@ export function sharePage(row: Upload, origin: string, env: Env): string {
 <main>${media}</main>`, og);
 }
 
-export function errorPage(title: string, message: string): string {
+/** Why a file can be reported (the form's choices). */
+export const reportReasons: Record<string, string> = {
+  csam: "Child sexual abuse material",
+  illegal: "Other illegal content",
+  rights: "Copyright or trademark",
+  personal: "Harassment or private information",
+  malware: "Malware, phishing or scam",
+  other: "Something else",
+};
+
+/** The Report link's form. */
+export function reportPage(row: Upload, origin: string, problem = ""): string {
+  const options = Object.entries(reportReasons)
+    .map(([value, label]) => `<label class="choice"><input type="radio" name="reason" value="${value}" required> ${escape(label)}</label>`)
+    .join("\n");
+  return page("Report a file", `
+<div class="prose">
+  <h1>Report a file</h1>
+  <p>You're reporting <a href="/${row.id}">${escape(`${origin}/${row.id}`)}</a> (${escape(row.name)}).</p>
+  ${problem ? `<p class="problem">${escape(problem)}</p>` : ""}
+  <form method="post" action="/${row.id}/report">
+    <h2>What's wrong with it?</h2>
+    ${options}
+    <h2>Details <span class="hint">(optional)</span></h2>
+    <textarea name="details" rows="4" maxlength="2000" placeholder="Anything that helps us understand the problem"></textarea>
+    <h2>Your email <span class="hint">(optional, if you'd like an answer)</span></h2>
+    <input type="email" name="contact" maxlength="200" placeholder="you@example.com">
+    <p><button type="submit">Send Report</button></p>
+  </form>
+</div>`);
+}
+
+/** A short page with a title and one sentence: errors, expired links, thanks. */
+export function messagePage(title: string, message: string): string {
   return page(title, `<main><div class="card"><h1>${escape(title)}</h1><p>${escape(message)}</p></div></main>`);
 }
 
@@ -124,7 +163,7 @@ export function termsPage(env: Env): string {
   </ul>
   <p>Files that break these rules are removed, and the Mac that uploaded them can be blocked from uploading.</p>
   <h2>Reports and takedowns</h2>
-  <p>To report a file, contact ${contact} with its link.</p>
+  <p>To report a file, use the Report link on its page, or contact ${contact} with its link.</p>
   <h2>Privacy</h2>
   <p>Glint Cloud stores the files you upload, their names, sizes and view counts, and a hashed form of the network
   address that registered your Mac (to limit abuse). It has no accounts and doesn't track viewers.</p>

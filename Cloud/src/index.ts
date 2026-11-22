@@ -6,7 +6,7 @@
 // The service never leaves Cloudflare's free tier: Workers and D1 stop at their free limits on their own, and R2 (the
 // only part that would bill) is capped here: total storage, and R2 writes and reads per calendar month.
 
-import { errorPage, homePage, sharePage, termsPage } from "./pages";
+import { homePage, messagePage, reportPage, reportReasons, sharePage, termsPage } from "./pages";
 
 export interface Env {
   FILES: R2Bucket;
@@ -24,8 +24,10 @@ export interface Env {
   REPORT_EMAIL?: string;
   /** Optional secret mixed into stored IP hashes (`wrangler secret put IP_SALT`). */
   IP_SALT?: string;
-  /** Secret: where "Request More Space" pings go (an ntfy.sh topic URL, or a Discord webhook). */
+  /** Secret: where pings go (an ntfy.sh topic URL, or a Discord webhook): space requests and reports. */
   NOTIFY_URL?: string;
+  /** Secret: authorizes /admin requests (the Take Down buttons in report pings). */
+  ADMIN_TOKEN?: string;
 }
 
 interface Install {
@@ -90,10 +92,17 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (method === "POST" && path === "/v1/uploads") return upload(request, install, env, url.origin);
     if (method === "DELETE" && path === "/v1/uploads") return deleteAll(install, env);
     if (method === "POST" && path === "/v1/space-request") return requestSpace(request, install, env);
+    if (method === "GET" && path === "/v1/uploads") return listUploads(install, env, url.origin);
     const match = path.match(/^\/v1\/uploads\/([A-Za-z0-9]{10})$/);
     if (method === "DELETE" && match) return deleteOne(match[1], install, env);
     return json({ error: "not_found", message: "Unknown request." }, 404);
   }
+
+  const takedown = path.match(/^\/admin\/takedown\/([A-Za-z0-9]{10})$/);
+  if (method === "POST" && takedown) return takeDown(request, takedown[1], env, url.searchParams.has("block"));
+
+  const reportMatch = path.match(/^\/([A-Za-z0-9]{10})\/report$/);
+  if (reportMatch && (method === "GET" || method === "POST")) return report(request, reportMatch[1], env, url.origin);
 
   if (method !== "GET" && method !== "HEAD") return new Response("Method not allowed", { status: 405 });
   if (path === "/") return html(homePage());
@@ -101,17 +110,17 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   // /<id> = share page, /<id>.<ext> = the file.
   const [, id, ext] = path.match(/^\/([A-Za-z0-9]{10})(?:\.([a-z0-9]{2,4}))?$/) ?? [];
-  if (!id) return html(errorPage("Not found", "There's nothing at this address."), 404);
+  if (!id) return html(messagePage("Not found", "There's nothing at this address."), 404);
   const row = await env.DB.prepare("SELECT * FROM uploads WHERE id = ?").bind(id).first<Upload>();
   if (!row || row.expires_at <= now()) {
-    return html(errorPage("Link expired", "This file was deleted or has expired."), 410);
+    return html(messagePage("Link expired", "This file was deleted or has expired."), 410);
   }
-  if (row.blocked) return html(errorPage("Removed", "This file was removed for violating the Glint Cloud terms."), 451);
+  if (row.blocked) return html(messagePage("Removed", "This file was removed for violating the Glint Cloud terms."), 451);
   if (ext) return serveFile(request, row, env, url.searchParams.has("download"));
   if (method === "GET") {
     await env.DB.prepare("UPDATE uploads SET views = views + 1 WHERE id = ?").bind(id).run();
   }
-  return html(sharePage(row, url.origin, env), 200, { "Cache-Control": "no-store" });
+  return html(sharePage(row, url.origin), 200, { "Cache-Control": "no-store" });
 }
 
 // MARK: App API
@@ -265,17 +274,100 @@ async function requestSpace(request: Request, install: Install, env: Env): Promi
 }
 
 /** A push to the owner. ntfy.sh topics take plain text; Discord webhooks take JSON. Failures are only logged. */
-async function notify(env: Env, title: string, text: string): Promise<void> {
+async function notify(env: Env, title: string, text: string, extra: { priority?: number; actions?: string } = {}): Promise<void> {
   if (!env.NOTIFY_URL) return;
   try {
     const discord = env.NOTIFY_URL.includes("discord.com/api/webhooks");
+    const headers: Record<string, string> = { Title: title, Tags: "cloud" };
+    if (extra.priority) headers.Priority = String(extra.priority);
+    if (extra.actions) headers.Actions = extra.actions;
     const response = await fetch(env.NOTIFY_URL, discord
       ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: `**${title}**\n${text}` }) }
-      : { method: "POST", headers: { Title: title, Tags: "cloud" }, body: text });
+      : { method: "POST", headers, body: text });
     if (!response.ok) console.error("notify failed", response.status);
   } catch (error) {
     console.error("notify failed", error);
   }
+}
+
+/** This Mac's uploads, newest first (Settings › Cloud › Uploads). */
+async function listUploads(install: Install, env: Env, origin: string): Promise<Response> {
+  const { results } = await env.DB.prepare(
+    "SELECT id, name, size, created_at, expires_at, views FROM uploads WHERE install_id = ? AND blocked = 0 ORDER BY created_at DESC LIMIT 500",
+  ).bind(install.id).all<Pick<Upload, "id" | "name" | "size" | "created_at" | "expires_at" | "views">>();
+  return json({
+    uploads: results.map((r) => ({
+      id: r.id,
+      name: r.name,
+      size: r.size,
+      url: `${origin}/${r.id}`,
+      fileURL: `${origin}/${r.id}.${r.name.split(".").pop()!.toLowerCase()}`,
+      createdAt: new Date(r.created_at * 1000).toISOString(),
+      expiresAt: new Date(r.expires_at * 1000).toISOString(),
+      views: r.views,
+    })),
+  });
+}
+
+// MARK: Reports
+
+/**
+ * The Report link on share pages: a form (GET) that's sent here (POST). Reports are stored and pinged to the owner
+ * with Take Down buttons. A few per network per day.
+ */
+async function report(request: Request, id: string, env: Env, origin: string): Promise<Response> {
+  const row = await env.DB.prepare("SELECT * FROM uploads WHERE id = ?").bind(id).first<Upload>();
+  if (!row || row.blocked || row.expires_at <= now()) {
+    return html(messagePage("Nothing to report", "This file was already removed or has expired."), 410);
+  }
+  if (request.method === "GET") return html(reportPage(row, origin));
+
+  const form = await request.formData().catch(() => null);
+  const reason = String(form?.get("reason") ?? "");
+  if (!(reason in reportReasons)) return html(reportPage(row, origin, "Please choose a reason."), 400);
+  const details = clean(String(form?.get("details") ?? ""), 2000);
+  const contact = clean(String(form?.get("contact") ?? ""), 200);
+
+  const ipHash = await sha256((request.headers.get("CF-Connecting-IP") ?? "local") + (env.IP_SALT ?? ""));
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE ip_hash = ? AND created_at > ?")
+    .bind(ipHash, now() - 86_400).first<{ n: number }>();
+  if ((recent?.n ?? 0) >= 10) {
+    return html(messagePage("Too many reports", "This network sent many reports today. Please try again tomorrow."), 429);
+  }
+  await env.DB.prepare("INSERT INTO reports (upload_id, created_at, reason, details, contact, ip_hash) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(id, now(), reason, details, contact, ipHash).run();
+
+  const auth = env.ADMIN_TOKEN ? `headers.Authorization=Bearer ${env.ADMIN_TOKEN}` : "";
+  const actions = [
+    `view, Open, ${origin}/${id}`,
+    auth && `http, Take down, ${origin}/admin/takedown/${id}, method=POST, ${auth}, clear=true`,
+    auth && `http, Take down + block Mac, ${origin}/admin/takedown/${id}?block, method=POST, ${auth}, clear=true`,
+  ].filter(Boolean).join("; ");
+  await notify(env, `Glint Cloud report: ${reportReasons[reason]}`, [
+    `${origin}/${id} (${row.name}, ${megabytes(row.size)}, ${row.views} views)`,
+    details ? `Details: ${details}` : "No details.",
+    contact ? `Contact: ${contact}` : "No contact given.",
+  ].join("\n"), { priority: reason === "csam" ? 5 : 4, actions });
+
+  return html(messagePage("Thank you", "Your report was sent. We look at every report and remove files that break the rules."));
+}
+
+/** Owner only: removes a file for good (its link shows "removed"), optionally stopping its Mac from uploading. */
+async function takeDown(request: Request, id: string, env: Env, block: boolean): Promise<Response> {
+  if (!env.ADMIN_TOKEN || request.headers.get("Authorization") !== `Bearer ${env.ADMIN_TOKEN}`) {
+    return new Response("Unauthorized", { status: 401 });
+  }
+  const row = await env.DB.prepare("SELECT id, install_id, size, blocked FROM uploads WHERE id = ?")
+    .bind(id).first<Pick<Upload, "id" | "install_id" | "size" | "blocked">>();
+  if (!row) return new Response("No such upload", { status: 404 });
+  await env.FILES.delete(id);
+  const statements = [
+    env.DB.prepare("UPDATE uploads SET blocked = 1 WHERE id = ?").bind(id),
+    env.DB.prepare("UPDATE installs SET used_bytes = MAX(0, used_bytes - ?) WHERE id = ?").bind(row.blocked ? 0 : row.size, row.install_id),
+  ];
+  if (block) statements.push(env.DB.prepare("UPDATE installs SET disabled = 1 WHERE id = ?").bind(row.install_id));
+  await env.DB.batch(statements);
+  return new Response(block ? `Took down ${id} and blocked its Mac.` : `Took down ${id}.`);
 }
 
 async function deleteOne(id: string, install: Install, env: Env): Promise<Response> {
@@ -397,7 +489,7 @@ function html(body: string, status = 200, extra: Record<string, string> = {}): R
       "Content-Type": "text/html; charset=utf-8",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "no-referrer",
-      "Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'",
+      "Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; form-action 'self'",
       ...extra,
     },
   });
@@ -432,6 +524,11 @@ async function sha256(text: string): Promise<string> {
 /** A file name that's safe to store and show: no paths or control characters, at most 200 characters. */
 function cleanName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(-200);
+}
+
+/** Text from a form: no control characters except line breaks, trimmed, at most `max` characters. */
+function clean(text: string, max: number): string {
+  return text.replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, " ").trim().slice(0, max);
 }
 
 function decodeURIComponentSafe(value: string): string {

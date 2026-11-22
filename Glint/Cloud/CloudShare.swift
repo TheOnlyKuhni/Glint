@@ -9,6 +9,8 @@ struct CloudLink: Codable, Equatable {
     let fileURL: URL
     let uploaded: Date
     let expires: Date
+    /// The capture's file name when it was uploaded (Markdown's alt text). Older records have none.
+    var name: String?
 
     var isExpired: Bool { expires <= Date() }
 }
@@ -42,12 +44,23 @@ final class CloudShare {
         return modified > link.uploaded.addingTimeInterval(1) ? nil : link
     }
 
+    /// The "Upload to Glint Cloud" after-capture action, when it's on for this kind of capture.
+    static func uploadAfterCapture(_ file: URL, kind: CaptureKind) {
+        guard GlintCloud.isAvailable, Defaults[Prefs.afterCapture(.uploadToCloud, kind)] else { return }
+        shared.share(file)
+    }
+
+    /// "Upload Last Capture" (menu bar, shortcut, `glint://upload-last-capture`).
+    static func uploadLastCapture() {
+        guard GlintCloud.isAvailable, let last = HistoryStore.shared.lastCapture else { NSSound.beep(); return }
+        shared.share(last.fileURL)
+    }
+
     /// Copies the file's link, uploading it first if it has none yet.
     func share(_ file: URL) {
         guard GlintCloud.isAvailable, states[file] == nil else { return }
         if let link = link(for: file) {
-            copy(link)
-            Toast.show(title: "Link copied", detail: link.url.absoluteString, link: link.url)
+            copyAndAnnounce(link)
             return
         }
         guard confirmFirstUpload() else { return }
@@ -57,12 +70,12 @@ final class CloudShare {
                 let result = try await GlintCloud.upload(file) { [weak self] fraction in
                     if case .uploading = self?.states[file] { self?.states[file] = .uploading(fraction) }
                 }
-                let link = CloudLink(id: result.id, url: result.url, fileURL: result.fileURL, uploaded: Date(), expires: result.expiresAt)
+                let link = CloudLink(id: result.id, url: result.url, fileURL: result.fileURL, uploaded: Date(), expires: result.expiresAt,
+                                     name: file.lastPathComponent)
                 HistoryStore.shared.setCloudLink(link, for: file)
                 changedLinks[file] = link
-                copy(link)
                 states[file] = .done
-                Toast.show(title: "Link copied", detail: link.url.absoluteString, link: link.url)
+                copyAndAnnounce(link)
                 try? await Task.sleep(for: .seconds(1.6))
                 if states[file] == .done { states[file] = nil }
             } catch {
@@ -73,9 +86,29 @@ final class CloudShare {
         }
     }
 
-    func copy(_ link: CloudLink) {
+    /// Copies a link in the format chosen in Settings › Cloud and returns what was copied.
+    @discardableResult
+    func copy(url: URL, fileURL: URL, name: String?) -> String {
+        let title = (name.map { ($0 as NSString).deletingPathExtension } ?? "Capture").replacingOccurrences(of: "[", with: "(")
+            .replacingOccurrences(of: "]", with: ")")
+        let isImage = ["png", "jpg", "jpeg", "gif", "heic", "tiff"].contains(fileURL.pathExtension.lowercased())
+        let text = switch Defaults[Prefs.cloudCopyFormat] {
+        case .link: url.absoluteString
+        case .file: fileURL.absoluteString
+        case .markdown: isImage ? "![\(title)](\(fileURL.absoluteString))" : "[\(title)](\(url.absoluteString))"
+        }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(link.url.absoluteString, forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
+        return text
+    }
+
+    @discardableResult
+    func copy(_ link: CloudLink) -> String { copy(url: link.url, fileURL: link.fileURL, name: link.name) }
+
+    /// Copies the link and says so in a toast (with an Open button).
+    private func copyAndAnnounce(_ link: CloudLink) {
+        let text = copy(link)
+        Toast.show(title: Defaults[Prefs.cloudCopyFormat] == .markdown ? "Markdown copied" : "Link copied", detail: text, link: link.url)
     }
 
     /// Deletes the file's upload after asking: its link stops working.
@@ -104,6 +137,15 @@ final class CloudShare {
         try await GlintCloud.deleteAll()
         for entry in HistoryStore.shared.entries() where entry.cloud != nil || changedLinks[entry.fileURL] != nil {
             forget(entry.fileURL)
+        }
+    }
+
+    /// Deletes an upload listed in Settings › Cloud, and forgets its link on the capture it came from.
+    func delete(_ upload: GlintCloud.RemoteUpload) async throws {
+        try await GlintCloud.delete(id: upload.id)
+        for entry in HistoryStore.shared.entries() {
+            let stored: CloudLink? = if let changed = changedLinks[entry.fileURL] { changed } else { entry.cloud }
+            if stored?.id == upload.id { forget(entry.fileURL) }
         }
     }
 
@@ -152,5 +194,27 @@ final class CloudShare {
         if CaptureHistory.shared.isVisible { return CaptureHistory.shared.runAlert(alert) }
         NSApp.bringToFront()
         return alert.runModal()
+    }
+}
+
+/// The Share menu everywhere in Glint: the system's services, with Glint Cloud first when this build has it.
+final class SharePicker: NSObject, NSSharingServicePickerDelegate {
+    /// The picker's delegate is weak: the one on screen is kept here.
+    private static var current: SharePicker?
+
+    static func show(_ file: URL, relativeTo rect: NSRect, of view: NSView, preferredEdge: NSRectEdge) {
+        let picker = NSSharingServicePicker(items: [file])
+        let helper = SharePicker()
+        current = helper
+        picker.delegate = helper
+        picker.show(relativeTo: rect, of: view, preferredEdge: preferredEdge)
+    }
+
+    func sharingServicePicker(_ picker: NSSharingServicePicker, sharingServicesForItems items: [Any],
+                              proposedSharingServices proposed: [NSSharingService]) -> [NSSharingService] {
+        guard GlintCloud.isAvailable, let file = items.first as? URL,
+              let icon = NSImage(systemSymbolName: "cloud.fill", accessibilityDescription: "Glint Cloud") else { return proposed }
+        let cloud = NSSharingService(title: "Glint Cloud", image: icon, alternateImage: nil) { CloudShare.shared.share(file) }
+        return [cloud] + proposed
     }
 }

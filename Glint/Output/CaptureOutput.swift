@@ -83,6 +83,8 @@ enum CaptureOutput {
         } else if opts.showQuickAccess {
             QuickAccessManager.shared.show(item)
         }
+        // Only from the settings: "Capture Area & Copy" and the like do just what their name says.
+        if options == nil { CloudShare.uploadAfterCapture(url, kind: .screenshot) }
         SupportNote.captureDelivered()
     }
 }
@@ -111,6 +113,7 @@ extension CaptureOutput {
         if opts.save { _ = FileSaver.saveToExportLocation(item) }
         if Defaults[Prefs.afterCapture(.openVideoEditor, .recording)] { VideoEditorWindowController.open(url: url) }
         if opts.showQuickAccess { QuickAccessManager.shared.show(item) }
+        CloudShare.uploadAfterCapture(url, kind: .recording)
         SupportNote.captureDelivered()
     }
 

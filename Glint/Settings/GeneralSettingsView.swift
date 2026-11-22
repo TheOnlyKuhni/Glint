@@ -112,7 +112,7 @@ private struct AfterCaptureTable: View {
         }
         .foregroundStyle(.secondary)
 
-        ForEach(AfterCaptureAction.allCases) { action in
+        ForEach(AfterCaptureAction.allCases.filter { $0 != .uploadToCloud || GlintCloud.isAvailable }) { action in
             HStack {
                 Text(action.title)
                 Spacer()

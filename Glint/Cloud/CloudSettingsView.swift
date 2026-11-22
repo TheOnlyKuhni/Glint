@@ -1,6 +1,8 @@
+import QuickLookThumbnailing
 import SwiftUI
 
-/// Settings › Cloud: what Glint Cloud is, this Mac's storage, asking for more of it, and deleting every upload.
+/// Settings › Cloud: what Glint Cloud is, how links are copied, this Mac's storage (and asking for more), its uploads,
+/// and deleting them.
 struct CloudSettingsView: View {
     @State private var usage: GlintCloud.Usage?
     @State private var loadError: String?
@@ -8,6 +10,11 @@ struct CloudSettingsView: View {
     @State private var confirmingDelete = false
     @State private var deleting = false
     @State private var requestingSpace = false
+    @State private var uploads: [GlintCloud.RemoteUpload] = []
+    /// Captures in the history by the id of their upload, for thumbnails.
+    @State private var localFiles: [String: URL] = [:]
+    @State private var pendingDelete: GlintCloud.RemoteUpload?
+    @AppStorage(Prefs.cloudCopyFormat) private var copyFormat
 
     var body: some View {
         Form {
@@ -17,10 +24,19 @@ struct CloudSettingsView: View {
                         Text("Glint Cloud").font(.system(size: 13, weight: .semibold))
                         BetaBadge()
                     }
-                    Text("Upload a capture and get a link you can paste anywhere. Use the link button on a Quick Access card or \"Upload to Glint Cloud\" in Capture History.")
+                    Text("Upload a capture and get a link you can paste anywhere: with the cloud button on a Quick Access card, Glint Cloud in any Share menu, \"Upload Last Capture\" in the menu bar, or automatically after each capture (Settings › General).")
                         .foregroundStyle(.secondary)
                 }
                 .padding(.vertical, 2)
+            }
+
+            Section("Sharing") {
+                Picker(selection: $copyFormat) {
+                    ForEach(CloudCopyFormat.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Text("After uploading, copy")
+                    if copyFormat == .markdown { Text("Images paste as ![name](file link), videos as [name](page link).") }
+                }
             }
 
             Section("Storage") {
@@ -39,6 +55,14 @@ struct CloudSettingsView: View {
                         } else {
                             Text("Ask for a bigger limit for this Mac.")
                         }
+                    }
+                }
+            }
+
+            if !uploads.isEmpty {
+                Section("Uploads") {
+                    ForEach(uploads) { upload in
+                        UploadRow(upload: upload, localFile: localFiles[upload.id]) { pendingDelete = upload }
                     }
                 }
             }
@@ -66,6 +90,13 @@ struct CloudSettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("All \(usage?.uploads ?? 0) links stop working for everyone who has them. This can't be undone.")
+        }
+        .alert("Delete this upload?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+               presenting: pendingDelete) { upload in
+            Button("Delete", role: .destructive) { Task { await delete(upload) } }
+            Button("Cancel", role: .cancel) {}
+        } message: { upload in
+            Text("The link to \(upload.name) stops working for everyone who has it. The capture stays on your Mac.")
         }
     }
 
@@ -109,10 +140,22 @@ struct CloudSettingsView: View {
         defer { loading = false }
         do {
             usage = try await GlintCloud.usage()
+            uploads = try await GlintCloud.uploads()
+            localFiles = Dictionary(HistoryStore.shared.entries().compactMap { entry in entry.cloud.map { ($0.id, entry.fileURL) } },
+                                    uniquingKeysWith: { first, _ in first })
             loadError = nil
         } catch {
             loadError = (error as? GlintCloud.Failure)?.message ?? "Couldn't reach Glint Cloud."
         }
+    }
+
+    private func delete(_ upload: GlintCloud.RemoteUpload) async {
+        do {
+            try await CloudShare.shared.delete(upload)
+        } catch {
+            loadError = (error as? GlintCloud.Failure)?.message ?? "Couldn't reach Glint Cloud."
+        }
+        await refresh()
     }
 
     private func deleteAll() async {
@@ -124,6 +167,61 @@ struct CloudSettingsView: View {
             loadError = (error as? GlintCloud.Failure)?.message ?? "Couldn't reach Glint Cloud."
         }
         await refresh()
+    }
+}
+
+/// One upload in Settings › Cloud: thumbnail (from the capture, while it's in the history), name, size, views, expiry,
+/// and Copy / Open / Delete.
+private struct UploadRow: View {
+    let upload: GlintCloud.RemoteUpload
+    let localFile: URL?
+    let onDelete: () -> Void
+    @State private var thumbnail: NSImage?
+
+    private var isVideo: Bool { ["mp4", "mov", "m4v"].contains(upload.fileURL.pathExtension.lowercased()) }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.08))
+                if let thumbnail {
+                    Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Image(systemName: isVideo ? "video.fill" : "photo").foregroundStyle(.secondary)
+                }
+            }
+            .frame(width: 48, height: 32)
+            .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(upload.name).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 0) {
+                    Text("\(GlintCloud.bytes(upload.size)) · \(upload.views == 1 ? "1 view" : "\(upload.views) views") · expires ")
+                    Text(upload.expiresAt, format: .relative(presentation: .named))
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button {
+                let text = CloudShare.shared.copy(url: upload.url, fileURL: upload.fileURL, name: upload.name)
+                Toast.show(title: "Copied", detail: text)
+            } label: { Image(systemName: "doc.on.doc") }
+                .help("Copy the link")
+            Button { NSWorkspace.shared.open(upload.url) } label: { Image(systemName: "safari") }
+                .help("Open the share page")
+            Button(action: onDelete) { Image(systemName: "trash") }
+                .help("Delete this upload")
+        }
+        .buttonStyle(.borderless)
+        .task(id: localFile) { thumbnail = await Self.thumbnail(localFile) }
+    }
+
+    private static func thumbnail(_ file: URL?) async -> NSImage? {
+        guard let file, FileManager.default.fileExists(atPath: file.path) else { return nil }
+        let request = QLThumbnailGenerator.Request(fileAt: file, size: CGSize(width: 96, height: 64), scale: 2,
+                                                   representationTypes: .thumbnail)
+        return try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request).nsImage
     }
 }
 

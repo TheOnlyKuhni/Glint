@@ -16,9 +16,13 @@ details in D1 and serves them as share pages. It runs on Cloudflare's free plan.
 | `GET /v1/usage` | Storage used, quota, number of uploads, limits |
 | `POST /v1/uploads` | Upload; headers `X-Glint-Filename` (percent-encoded) and `X-Glint-Scale` (2 = Retina) |
 | `DELETE /v1/uploads/<id>` | Delete one upload |
+| `GET /v1/uploads` | This install's uploads (Settings › Cloud › Uploads) |
 | `DELETE /v1/uploads` | Delete all of this install's uploads |
+| `POST /v1/space-request` | "Request More Space": recorded and pinged to the owner |
 | `GET /<id>` | Share page (preview tags for Slack, iMessage…) |
 | `GET /<id>.<ext>` | The file, with range requests; `?download` saves it |
+| `GET, POST /<id>/report` | Report form; reports are pinged to the owner with Take Down buttons |
+| `POST /admin/takedown/<id>[?block]` | Owner only (`ADMIN_TOKEN`): removes a file, `block` also stops its Mac uploading |
 | `GET /terms` | The beta's terms |
 
 ## Set up
@@ -33,11 +37,14 @@ npx wrangler r2 bucket create glint-cloud-files
 npx wrangler d1 create glint-cloud          # put the printed database_id into wrangler.toml
 npm run db:remote                            # creates the tables
 npx wrangler secret put IP_SALT             # any long random string
-npx wrangler secret put REPORT_EMAIL        # where reports and takedown requests go
+npx wrangler secret put REPORT_EMAIL        # contact address in the terms
+npx wrangler secret put NOTIFY_URL          # https://ntfy.sh/<secret topic>: pings for reports and space requests
+npx wrangler secret put ADMIN_TOKEN         # any long random string: the Take Down buttons in report pings
 npm run deploy
 ```
 
-`REPORT_EMAIL` is where the Report link and the terms send people; without it the Report link is hidden.
+Subscribe to the ntfy topic in the ntfy app to get the pings. A report ping has Open, Take down and Take down + block
+Mac buttons.
 Read the terms in `src/pages.ts` and adjust them to where you live (for example the EU's Digital Services Act).
 
 Then point the app at it: set `GlintCloudURL` in `Config/Info.plist` to the Worker's address (the
@@ -52,7 +59,7 @@ once the Worker is on a custom domain.
 
 ```bash
 npm run db:local
-npx wrangler dev --local --test-scheduled --var QUOTA_BYTES:3000 --var MAX_FILE_BYTES:2500
+npx wrangler dev --local --test-scheduled --var QUOTA_BYTES:3000 --var MAX_FILE_BYTES:2500 --var ADMIN_TOKEN:test
 BASE=http://localhost:8787 npm run smoke   # in another terminal
 ```
 
@@ -64,9 +71,11 @@ To try the Debug app against it: `defaults write com.philippk.glint cloud.server
 ## Moderation
 
 ```bash
-# Take one upload down (its link shows "removed") and delete the file:
-npx wrangler d1 execute glint-cloud --remote --command "UPDATE uploads SET blocked = 1 WHERE id = '<id>'"
-npx wrangler r2 object delete glint-cloud-files/<id> --remote
+# Take one upload down (its link shows "removed") and delete the file; add ?block to also stop its Mac uploading.
+# (The Take down buttons in a report ping do the same.)
+curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" https://<worker>/admin/takedown/<id>
+# Recent reports:
+npx wrangler d1 execute glint-cloud --remote --command "SELECT * FROM reports ORDER BY created_at DESC LIMIT 20"
 # Stop an install from uploading:
 npx wrangler d1 execute glint-cloud --remote --command "UPDATE installs SET disabled = 1 WHERE id = (SELECT install_id FROM uploads WHERE id = '<id>')"
 # Pause all new uploads: set UPLOADS_ENABLED = "false" in wrangler.toml and deploy.
