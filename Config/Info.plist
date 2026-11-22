@@ -53,6 +53,8 @@
 			</array>
 		</dict>
 	</array>
+	<key>GlintCloudURL</key>
+	<string>https://glint-cloud.glint-cloud.workers.dev</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUFeedURL</key>

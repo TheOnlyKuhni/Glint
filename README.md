@@ -91,6 +91,7 @@ if you prefer.
 - [Building from source](#building-from-source)
 - [Contributing](#contributing)
 - [Support the project](#support-the-project)
+- [Contact](#contact)
 - [License](#license)
 - [Acknowledgements](#acknowledgements)
 
@@ -408,9 +409,10 @@ Screenshots and recordings you saved (by default on your Desktop) are never remo
 
 ## Privacy
 
-Glint works entirely on your Mac. It has no accounts, analytics or cloud upload. The only network request is the
-update check, which downloads the release feed from GitHub. Captures stay in the folders you choose and in
-`~/Library/Application Support/Glint`.
+Glint works entirely on your Mac. It has no accounts or analytics. It makes only two kinds of network request: the
+update check, which downloads the release feed from GitHub, and Glint Cloud (beta), which uploads a capture only
+when you click its link button. Captures stay in the folders you choose and in `~/Library/Application Support/Glint`.
+What Glint Cloud stores is described in its [terms](https://glint-cloud.glint-cloud.workers.dev/terms).
 
 ## Building from source
 
@@ -454,6 +456,11 @@ It's completely voluntary and very much appreciated.
 <a href="https://ko-fi.com/kuhni"><img src="https://storage.ko-fi.com/cdn/kofi3.png?v=3" height="48" alt="Buy me a coffee on Ko-fi"></a>
 
 </div>
+
+## Contact
+
+For anything that doesn't fit an issue or a discussion, including reports about files shared with Glint Cloud, write
+to [glint.app.info@gmail.com](mailto:glint.app.info@gmail.com).
 
 ## License
 

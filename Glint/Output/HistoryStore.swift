@@ -22,6 +22,8 @@ final class HistoryStore {
         let sourceApp: String?
         /// A Studio Mode recording (its pointer, keys and camera are kept next to it, so it stays editable).
         var isProject = false
+        /// Its Glint Cloud link, as last recorded (may have expired).
+        var cloud: CloudLink?
         var id: URL { fileURL }
         var isVideo: Bool { ["mp4", "mov", "m4v"].contains(fileURL.pathExtension.lowercased()) }
         var isGIF: Bool { fileURL.pathExtension.lowercased() == "gif" }
@@ -30,20 +32,51 @@ final class HistoryStore {
 
     private struct Metadata: Codable {
         var sourceApp: String?
+        var cloud: CloudLink?
     }
     private static let metadataName = ".glint.json"
 
     func newFileURL(name: String, ext: String, sourceApp: String? = nil) -> URL {
         let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if let sourceApp, let data = try? JSONEncoder().encode(Metadata(sourceApp: sourceApp)) {
+        if let sourceApp, let data = try? Self.encoder.encode(Metadata(sourceApp: sourceApp)) {
             try? data.write(to: folder.appendingPathComponent(Self.metadataName))
         }
         return folder.appendingPathComponent(name).appendingPathExtension(ext)
     }
 
     private func metadata(in folder: URL) -> Metadata? {
-        (try? Data(contentsOf: folder.appendingPathComponent(Self.metadataName))).flatMap { try? JSONDecoder().decode(Metadata.self, from: $0) }
+        (try? Data(contentsOf: folder.appendingPathComponent(Self.metadataName))).flatMap { try? Self.decoder.decode(Metadata.self, from: $0) }
+    }
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }()
+
+    private static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }()
+
+    /// The capture's folder, if the file is one of the history's captures.
+    private func historyFolder(of file: URL) -> URL? {
+        let folder = file.deletingLastPathComponent()
+        return folder.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path ? folder : nil
+    }
+
+    /// The Glint Cloud link recorded for a capture (nil for files outside the history).
+    func cloudLink(for file: URL) -> CloudLink? {
+        historyFolder(of: file).flatMap { metadata(in: $0)?.cloud }
+    }
+
+    func setCloudLink(_ link: CloudLink?, for file: URL) {
+        guard let folder = historyFolder(of: file) else { return }
+        var meta = metadata(in: folder) ?? Metadata()
+        meta.cloud = link
+        if let data = try? Self.encoder.encode(meta) { try? data.write(to: folder.appendingPathComponent(Self.metadataName)) }
     }
 
     /// Every capture, newest first.
@@ -57,7 +90,7 @@ final class HistoryStore {
             let date = (try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
             let meta = metadata(in: folder)
             let isProject = fm.fileExists(atPath: StudioRecording.folder(for: file).appendingPathComponent("studio.json").path)
-            return Entry(fileURL: file, date: date, sourceApp: meta?.sourceApp, isProject: isProject)
+            return Entry(fileURL: file, date: date, sourceApp: meta?.sourceApp, isProject: isProject, cloud: meta?.cloud)
         }
         .sorted { $0.date > $1.date }
     }

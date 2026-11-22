@@ -1,0 +1,23 @@
+{
+  "name": "glint-cloud",
+  "private": true,
+  "description": "Glint Cloud (Beta): share links for Glint captures, on Cloudflare Workers, R2 and D1.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "check": "tsc --noEmit",
+    "db:local": "wrangler d1 execute glint-cloud --local --file=schema.sql",
+    "db:remote": "wrangler d1 execute glint-cloud --remote --file=schema.sql",
+    "smoke": "./test/smoke.sh"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261119.1",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.166.0"
+  },
+  "allowScripts": {
+    "workerd@1.20261119.1": true
+  }
+}

@@ -1,0 +1,42 @@
+# Glint Cloud (Beta): share links for Glint captures. See README.md for setup.
+name = "glint-cloud"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+# Storage per install token (500 MB). Uploads past it are refused with "quota_exceeded".
+QUOTA_BYTES = "500000000"
+# Largest single file (100 MB, the request body limit of the Workers free plan).
+MAX_FILE_BYTES = "100000000"
+# Every upload is deleted this many days after it was made.
+KEEP_DAYS = "30"
+# Most uploads one install may make per hour.
+UPLOADS_PER_HOUR = "60"
+# New install tokens per IP address per day.
+REGISTRATIONS_PER_IP_PER_DAY = "5"
+# Hard caps that keep R2 inside its free tier (10 GB storage, 1M Class A and 10M Class B operations a month):
+# all uploads together, and R2 writes (uploads) and reads (file views) per calendar month.
+STORAGE_LIMIT_BYTES = "9000000000"
+MONTHLY_WRITES_LIMIT = "900000"
+MONTHLY_READS_LIMIT = "9000000"
+# Kill switch: "false" refuses new uploads (existing links keep working).
+UPLOADS_ENABLED = "true"
+# Secrets (`npx wrangler secret put <NAME>`), not kept in this file:
+#   IP_SALT       any long random string, mixed into stored IP hashes
+#   REPORT_EMAIL  where the Report link on share pages and the terms point (unset hides the Report link)
+#   NOTIFY_URL    where "Request More Space" pings go: an ntfy.sh topic URL (or a Discord webhook URL)
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "glint-cloud-files"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "glint-cloud"
+# Replace with the id printed by `npx wrangler d1 create glint-cloud`.
+database_id = "d43817b5-53e1-4317-a855-948aa0c9f943"
+
+# Daily clean-up of expired uploads.
+[triggers]
+crons = ["17 3 * * *"]

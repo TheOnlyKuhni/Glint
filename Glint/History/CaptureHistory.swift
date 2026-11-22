@@ -429,6 +429,7 @@ struct HistoryItem: View {
 
     private var isSelected: Bool { model.selected == entry.fileURL }
     private var isMarked: Bool { model.marked.contains(entry.fileURL) }
+    private var cloudLink: CloudLink? { CloudShare.shared.link(for: entry.fileURL, stored: entry.cloud) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -506,6 +507,20 @@ struct HistoryItem: View {
                 }
             }
             .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isMarked)
+            .overlay(alignment: .topTrailing) {
+                if cloudLink != nil {
+                    // Uploaded to Glint Cloud: a cloud on the accent color, top right (the marked check's look).
+                    Image(systemName: "cloud.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(accent))
+                        .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                        .shadow(color: .black.opacity(0.35), radius: 2.5, y: 1)
+                        .padding(7)
+                        .help("Uploaded to Glint Cloud")
+                }
+            }
             if entry.isVideo || entry.isGIF {
                 // Recordings: a camera (or GIF) badge with the length, bottom left.
                 HStack(spacing: 5) {
@@ -548,6 +563,17 @@ struct HistoryItem: View {
         Button("Save As...") { model.actions?.saveAs(entry) }.keyboardShortcut("s")
         Button("Show in Finder") { model.actions?.reveal(entry) }
         Button("Restore") { model.actions?.restore(entry) }.keyboardShortcut(.return, modifiers: [])
+        if GlintCloud.isAvailable {
+            Divider()
+            if let link = cloudLink {
+                Button("Copy Link") { CloudShare.shared.copy(link) }
+                Button("Open Link") { NSWorkspace.shared.open(link.url) }
+                Button("Delete Upload...") { CloudShare.shared.deleteUpload(of: entry.fileURL) }
+            } else {
+                Button("Upload to Glint Cloud") { CloudShare.shared.share(entry.fileURL) }
+                    .disabled(CloudShare.shared.states[entry.fileURL] != nil)
+            }
+        }
         Divider()
         Button("Delete...") { model.actions?.delete(entry, in: model) }.keyboardShortcut(.delete, modifiers: [])
     }

@@ -50,6 +50,7 @@ enum Uninstaller {
             try? process.run()
             process.waitUntilExit()
         }
+        GlintCloud.forgetTokens()
         UserDefaults.standard.removePersistentDomain(forName: bundleID)
         UserDefaults.standard.synchronize()
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]

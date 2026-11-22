@@ -35,6 +35,8 @@ for item in \
   [[ -e $item ]] && rm -rf "$item" && echo "  $item"
 done
 defaults delete "$ID" 2>/dev/null
+# Glint Cloud install tokens (uploads expire on their own).
+while security delete-generic-password -s "Glint Cloud" >/dev/null 2>&1; do echo "  Glint Cloud token (Keychain)"; done
 
 echo "Resetting privacy permissions…"
 for service in ScreenCapture Microphone Camera Accessibility ListenEvent; do
