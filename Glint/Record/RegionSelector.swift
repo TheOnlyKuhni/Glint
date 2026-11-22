@@ -61,6 +61,14 @@ final class RegionSelector {
         NSAnimationContext.runAnimationGroup { $0.duration = 0.12; window.animator().alphaValue = 1 }
         GlintCrosshair.cursor.set()
         view.pointerMoved(to: view.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
+        // The magnifier reads from a still of the screen (the overlay itself stays out of it).
+        if MagnifierView.isEnabled {
+            let screen = screen
+            Task { [weak view] in
+                guard let image = try? await ScreenCapturer.captureFullscreen(screen, showCursor: false) else { return }
+                view?.setMagnifier(MagnifierView(image: image, scale: screen.backingScaleFactor))
+            }
+        }
     }
 
     /// The panel shown with the selection (SwiftUI content gets its own hosting view).
@@ -128,6 +136,7 @@ final class RegionSelector {
     func end(animated: Bool = false, restoringFocus: Bool = false) {
         ShortcutManager.shared.setEscapeHandler(nil)
         NSCursor.arrow.set()
+        view.removeMagnifier()  // frees the screen still
         if restoringFocus { previousApp?.activate() }
         guard animated else { window.orderOut(nil); return }
         let window = window
@@ -217,6 +226,7 @@ private final class RegionView: NSView {
     var dim: CGFloat = 0.6
     private let hint: CaptureHintView
     private let sizeLabel = SizeLabelView()
+    private var magnifier: MagnifierView?
     /// The pointer (view coordinates); off-screen until it's known.
     private var mouse = CGPoint(x: -1000, y: -1000)
     private var isCommandHeld = false
@@ -261,8 +271,31 @@ private final class RegionView: NSView {
         updateSizeLabel()
     }
 
+    func setMagnifier(_ magnifier: MagnifierView) {
+        guard window?.isVisible == true else { return }  // ended before the still was ready
+        self.magnifier?.removeFromSuperview()
+        self.magnifier = magnifier
+        addSubview(magnifier, positioned: .below, relativeTo: sizeLabel)
+        updateMagnifier()
+    }
+
+    func removeMagnifier() {
+        magnifier?.removeFromSuperview()
+        magnifier = nil
+    }
+
+    /// Shown with the guide lines, beside the pointer.
+    private func updateMagnifier() {
+        guard let magnifier else { return }
+        magnifier.isHidden = !showsLines
+        guard showsLines else { return }
+        magnifier.center = mouse
+        SelectionGuides.place(magnifier, near: mouse, offset: CGPoint(x: 18, y: 40), in: bounds)
+    }
+
     /// "x, y" while picking, "W × H" while a new area is dragged out (the panel's fields take over after that).
     private func updateSizeLabel() {
+        updateMagnifier()
         guard isPicking, bounds.contains(mouse) else { sizeLabel.isHidden = true; return }
         sizeLabel.text = isCreating && !selection.isEmpty ? "\(Int(selection.width.rounded())) × \(Int(selection.height.rounded()))"
                                                           : "\(Int(mouse.x.rounded())), \(Int(mouse.y.rounded()))"
@@ -272,6 +305,7 @@ private final class RegionView: NSView {
 
     override func flagsChanged(with event: NSEvent) {
         isCommandHeld = event.modifierFlags.contains(.command)
+        updateMagnifier()
         needsDisplay = true
     }
 

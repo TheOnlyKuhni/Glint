@@ -46,6 +46,12 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var gridStart: CMTime?
     private var lastSlot = -1
     private var fps: Int32 { Int32(max(options.frameRate, 1)) }
+    /// Click highlights go into the movie only (they never show on screen): where (global CG points) and when (host
+    /// clock, like the frames). While one plays, the last frame is repeated so a click on a still screen animates too.
+    private var clicks: [(point: CGPoint, time: CMTime)] = []
+    private var clickTimer: DispatchSourceTimer?
+    private var clickStyle = ClickHighlight.Style.current
+    private var clickPool: CVPixelBufferPool?
     private var frameDuration: CMTime { CMTime(value: 1, timescale: fps) }
 
     init(options: Options, clock: RecordingClock = RecordingClock()) {
@@ -105,7 +111,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             AVVideoWidthKey: Int(size.width),
             AVVideoHeightKey: Int(size.height),
             AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: Int(size.width * size.height * 6),
+                AVVideoAverageBitRateKey: Int(VideoBitrate.screen(size: size, frameRate: Double(options.frameRate), bitsPerPixel: 0.08)),
                 AVVideoExpectedSourceFrameRateKey: options.frameRate,
                 AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
             ],
@@ -159,6 +165,81 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         try? await stream.updateContentFilter(contentFilter(display: display, content: content))
     }
 
+    /// A click at `point` (global CG points), now.
+    func addClick(at point: CGPoint) {
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        let style = ClickHighlight.Style.current
+        queue.async { [self] in
+            guard started, !paused, options.rect.insetBy(dx: -40, dy: -40).contains(point) else { return }
+            clickStyle = style
+            clicks.append((point, now))
+            guard clickTimer == nil else { return }
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now(), repeating: frameDuration.seconds)
+            timer.setEventHandler { [weak self] in self?.clickTick() }
+            clickTimer = timer
+            timer.resume()
+        }
+    }
+
+    /// Repeats the newest frame with the rings at the current time; once they're over, one clean frame ends them.
+    private func clickTick() {
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        clicks.removeAll { (now - $0.time).seconds > ClickHighlight.duration }
+        guard let frame = lastVideoFrame, !paused, now > lastVideoTime else {
+            if clicks.isEmpty { clickTimer?.cancel(); clickTimer = nil }
+            return
+        }
+        appendFrame(decorated(frame, at: now), at: now)
+        if clicks.isEmpty { clickTimer?.cancel(); clickTimer = nil }
+    }
+
+    /// `buffer` with the click rings playing at `time` drawn on a copy (the stream's own buffer stays untouched).
+    private func decorated(_ buffer: CMSampleBuffer, at time: CMTime) -> CMSampleBuffer {
+        let active = clicks.compactMap { c -> (CGPoint, Double)? in
+            let t = (time - c.time).seconds
+            return t >= 0 && t <= ClickHighlight.duration ? (c.point, t) : nil
+        }
+        guard !active.isEmpty, let source = CMSampleBufferGetImageBuffer(buffer) else { return buffer }
+        let w = CVPixelBufferGetWidth(source), h = CVPixelBufferGetHeight(source)
+        if clickPool == nil {
+            let attrs: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                                        kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h,
+                                        kCVPixelBufferIOSurfacePropertiesKey as String: [:]]
+            CVPixelBufferPoolCreate(nil, nil, attrs as CFDictionary, &clickPool)
+        }
+        var out: CVPixelBuffer?
+        guard let clickPool, CVPixelBufferPoolCreatePixelBuffer(nil, clickPool, &out) == kCVReturnSuccess, let out,
+              CVPixelBufferGetWidth(out) == w, CVPixelBufferGetHeight(out) == h else { return buffer }
+        CVPixelBufferLockBaseAddress(source, .readOnly)
+        CVPixelBufferLockBaseAddress(out, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(out, [])
+            CVPixelBufferUnlockBaseAddress(source, .readOnly)
+        }
+        guard let src = CVPixelBufferGetBaseAddress(source), let dst = CVPixelBufferGetBaseAddress(out) else { return buffer }
+        let srcRow = CVPixelBufferGetBytesPerRow(source), dstRow = CVPixelBufferGetBytesPerRow(out)
+        for y in 0..<h { memcpy(dst + y * dstRow, src + y * srcRow, min(srcRow, dstRow)) }
+        CVBufferPropagateAttachments(source, out)  // same color tags, so frames with a ring don't shift color
+        guard let ctx = CGContext(data: dst, width: w, height: h, bitsPerComponent: 8, bytesPerRow: dstRow,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return buffer }
+        let sx = CGFloat(w) / options.rect.width, sy = CGFloat(h) / options.rect.height
+        for (point, t) in active {
+            let center = CGPoint(x: (point.x - options.rect.minX) * sx, y: CGFloat(h) - (point.y - options.rect.minY) * sy)
+            ClickHighlight.draw(in: ctx, center: center, elapsed: t, scale: sx, style: clickStyle)
+        }
+        var format: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: out, formatDescriptionOut: &format)
+        var timing = CMSampleTimingInfo(duration: frameDuration, presentationTimeStamp: time, decodeTimeStamp: .invalid)
+        var result: CMSampleBuffer?
+        guard let format else { return buffer }
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: out, formatDescription: format,
+                                                 sampleTiming: &timing, sampleBufferOut: &result)
+        return result ?? buffer
+    }
+
     func setPaused(_ value: Bool) {
         queue.async { [self] in
             guard paused != value else { return }
@@ -174,6 +255,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
     func stop() async -> URL? {
         try? await stream?.stopCapture()
         stream = nil
+        queue.sync { clickTimer?.cancel(); clickTimer = nil; clicks = [] }
         return await withCheckedContinuation { cont in
             queue.async { [self] in
                 guard let writer, started else { cont.resume(returning: nil); return }
@@ -215,6 +297,8 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
         Task {
             try? await stream?.stopCapture()
             queue.async { [self] in
+                clickTimer?.cancel()
+                clickTimer = nil
                 writer?.cancelWriting()
                 try? FileManager.default.removeItem(at: outputURL.deletingLastPathComponent())
             }
@@ -246,7 +330,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate {
             }
             lastVideoTime = time
             lastVideoFrame = buffer
-            appendFrame(buffer, at: time)
+            appendFrame(clicks.isEmpty ? buffer : decorated(buffer, at: time), at: time)
         } else {
             guard started, !paused else { return }
             append(buffer, to: type == .audio ? audioInput : micInput)

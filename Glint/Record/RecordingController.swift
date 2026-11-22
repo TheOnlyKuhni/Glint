@@ -116,7 +116,8 @@ final class RecordingController {
 #if DEBUG
 extension RecordingController {
     /// Records `rect` for `seconds` without the selection UI (`glint://debug-record`).
-    func debugRecord(rect: CGRect, screen: NSScreen, mode: RecordMode, seconds: Double) {
+    /// `click`: a click highlight at that point (global CG) one second in.
+    func debugRecord(rect: CGRect, screen: NSScreen, mode: RecordMode, seconds: Double, click: CGPoint? = nil) {
         let session = RecordingSession(rect: rect, screen: screen, mode: mode)
         session.prepare()
         session.onFinish = { [weak self] in
@@ -128,7 +129,13 @@ extension RecordingController {
         isRecording = true
         Task {
             await session.begin()
-            try? await Task.sleep(for: .seconds(seconds))
+            if let click {
+                try? await Task.sleep(for: .seconds(1))
+                session.debugClick(at: click)
+                try? await Task.sleep(for: .seconds(max(seconds - 1, 0)))
+            } else {
+                try? await Task.sleep(for: .seconds(seconds))
+            }
             session.stop()
         }
     }
@@ -400,12 +407,16 @@ final class RecordingSession {
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.2; panel.animator().alphaValue = 1 }, completionHandler: nil)
     }
 
+    #if DEBUG
+    func debugClick(at point: CGPoint) { recorder?.addClick(at: point) }
+    #endif
+
     private func startClickHighlights() {
         let handler: (NSEvent) -> Void = { [weak self] _ in
             guard let self else { return }
             let p = NSEvent.mouseLocation
             guard self.appKitRect.contains(p) else { return }
-            ClickHighlight.show(at: p)
+            self.recorder?.addClick(at: Geometry.cgPoint(fromAppKit: p))
         }
         if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: handler) { monitors.append(m) }
         if let m = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { handler($0); return $0 }) { monitors.append(m) }
@@ -509,51 +520,42 @@ private final class DimView: NSView {
 }
 
 /// The click marker (filmed at 60 fps): a blue ring without fill that fades in over 0.1 s while it grows
-/// from 17 to 35pt radius (ease-out) and thins from 3 to ~1pt, then fades out; ~0.35 s in all (recorded).
+/// from 17 to 35pt radius (ease-out) and thins from 3 to ~1pt, then fades out; ~0.35 s in all. It's drawn into the
+/// recorded frames only (`ScreenRecorder.addClick`), so it never covers what's being clicked on screen.
 enum ClickHighlight {
     static let duration: TimeInterval = 0.35
 
-    static func show(at p: NSPoint) {
-        let size: CGFloat = 80
-        let window = NSWindow(contentRect: CGRect(x: p.x - size / 2, y: p.y - size / 2, width: size, height: size),
-                              styleMask: [.borderless], backing: .buffered, defer: false)
-        window.title = RecordingOverlayTitle.recorded
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.ignoresMouseEvents = true
-        window.level = .screenSaver
-        window.isReleasedWhenClosed = false
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let host = NSHostingView(rootView: ClickRing(start: Date()))
-        host.frame = CGRect(x: 0, y: 0, width: size, height: size)
-        window.contentView = host
-        window.orderFrontRegardless()
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration + 0.05) { window.orderOut(nil) }
+    /// Settings → Recording → Highlight clicks: color, size and fill.
+    struct Style: Sendable {
+        var color: CGColor
+        var size: CGFloat
+        var filled: Bool
+
+        static var current: Style {
+            let color = (NSColor(hex: Defaults[Prefs.recClickColor]) ?? .systemBlue).usingColorSpace(.sRGB) ?? .systemBlue
+            return Style(color: color.cgColor, size: CGFloat(Defaults[Prefs.recClickSize]), filled: Defaults[Prefs.recClickFilled])
+        }
     }
 
-    private struct ClickRing: View {
-        let start: Date
-        var body: some View {
-            TimelineView(.animation) { context in
-                Canvas { ctx, size in
-                    let t = context.date.timeIntervalSince(start)
-                    let p = min(max(t / 0.33, 0), 1)
-                    let grow = 1 - (1 - p) * (1 - p)
-                    let width = 3 - 1.9 * p
-                    let radius = 17 + 18 * grow - width / 2
-                    let fadeIn = min(1, t / 0.1), fadeOut = t > 0.27 ? max(0, 1 - (t - 0.27) / 0.08) : 1
-                    let k = CGFloat(Defaults[Prefs.recClickSize])
-                    let r = radius * k
-                    let ring = Path(ellipseIn: CGRect(x: size.width / 2 - r, y: size.height / 2 - r, width: r * 2, height: r * 2))
-                    let color = Color(nsColor: NSColor(hex: Defaults[Prefs.recClickColor]) ?? .systemBlue)
-                    if Defaults[Prefs.recClickFilled] {
-                        ctx.fill(ring, with: .color(color.opacity(0.35 * fadeIn * fadeOut)))
-                    } else {
-                        ctx.stroke(ring, with: .color(color.opacity(0.55 * fadeIn * fadeOut)), lineWidth: width * k)
-                    }
-                }
-            }
+    /// Draws the ring `elapsed` seconds into its animation around `center` (context units; `scale` = units per point).
+    static func draw(in ctx: CGContext, center: CGPoint, elapsed t: Double, scale: CGFloat, style: Style) {
+        let p = min(max(t / 0.33, 0), 1)
+        let grow = 1 - (1 - p) * (1 - p)
+        let width = 3 - 1.9 * p
+        let radius = 17 + 18 * grow - width / 2
+        let fadeIn = min(1, t / 0.1), fadeOut = t > 0.27 ? max(0, 1 - (t - 0.27) / 0.08) : 1
+        let r = CGFloat(radius) * style.size * scale
+        let ring = CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)
+        ctx.saveGState()
+        if style.filled {
+            ctx.setFillColor(style.color.copy(alpha: 0.35 * fadeIn * fadeOut) ?? style.color)
+            ctx.fillEllipse(in: ring)
+        } else {
+            ctx.setStrokeColor(style.color.copy(alpha: 0.55 * fadeIn * fadeOut) ?? style.color)
+            ctx.setLineWidth(CGFloat(width) * style.size * scale)
+            ctx.strokeEllipse(in: ring)
         }
+        ctx.restoreGState()
     }
 }
 

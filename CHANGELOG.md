@@ -4,6 +4,27 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 
 ## [Unreleased]
 
+### Added
+
+- Capture History: drag a capture straight out into another app; ⌘-click marks several to drag (or restore with Return)
+  at once
+- The magnifier also shows while picking an area to record, for a scrolling capture and in All-In-One
+
+### Changed
+
+- Editor sidebars (Annotate, Background, Add Image, Crop, Resize) are grouped into clearly separated sections, with
+  drop-downs in the sidebar's own style; Crop and Resize show the resulting size next to their button
+- Recordings and video exports are much smaller: bitrates fit screen content instead of camera video
+- Click highlights are drawn into the recording only, so they no longer cover what you click on screen
+- After a screenshot, the app you were in has the focus again (its windows react to the first click), while the Quick
+  Access card stays usable
+- Swiping away a Quick Access card that's open in an editor closes the editor too, asking first about unsaved changes
+
+### Fixed
+
+- The full screen button next to the size fields (recording, All-In-One) reacts to hovering
+- The magnifier's center marker is dark over light pixels, so it's visible on white
+
 ## [1.0]
 
 The first stable release.

@@ -8,6 +8,7 @@ import AVKit
 final class GIFTrimmer: NSWindowController, NSWindowDelegate {
     private static var open: [GIFTrimmer] = []
     static var hasOpenEditors: Bool { !open.isEmpty }
+    static func window(editing url: URL) -> NSWindow? { open.first { $0.sourceFile == url }?.window }
 
     let sourceFile: URL
     private let playerView = AVPlayerView()

@@ -55,19 +55,26 @@ struct BackgroundPanel: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Background").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
                     Text("Put the screenshot on a backdrop, with padding, shadow and round corners.")
                         .font(.system(size: 12)).foregroundStyle(Color(white: 0.55)).fixedSize(horizontal: false, vertical: true)
                 }
-                noneButton
-                presetRow
-                gradientSection
-                wallpaperSection.id(wallpaperLoaded)
-                colorSection
-                Divider().overlay(W.line).padding(.vertical, 2)
-                sliders
+                // None and the presets side by side, then the backdrop, the card's sliders, and where it sits.
+                HStack(spacing: 8) {
+                    noneButton
+                    presetRow.frame(width: 104)
+                }
+                .padding(.top, 4)
+                VStack(alignment: .leading, spacing: 14) {
+                    gradientSection
+                    wallpaperSection.id(wallpaperLoaded)
+                    colorSection
+                }
+                .sectionBreak()
+                sliders.sectionBreak()
+                placement.sectionBreak()
             }
             .padding(EdgeInsets(top: 22, leading: 22, bottom: 20, trailing: 22))
         }
@@ -83,7 +90,7 @@ struct BackgroundPanel: View {
 
     /// "Presets": a drop-down like Glint's other ones, with the saved presets, Save, and Delete.
     private var presetRow: some View {
-        Menu {
+        SidebarMenu(title: "Presets", help: "Apply, save or delete background presets") {
             if presets.isEmpty { Text("No presets yet") }
             ForEach(Array(presets.enumerated()), id: \.offset) { i, preset in
                 Button(preset.name ?? "Preset \(i + 1)") { apply(preset) }
@@ -97,12 +104,7 @@ struct BackgroundPanel: View {
                     }
                 }
             }
-        } label: {
-            Text("Presets")
         }
-        .menuStyle(.button)
-        .fixedSize()
-        .help("Apply, save or delete background presets")
     }
 
     private var noneButton: some View {
@@ -112,9 +114,9 @@ struct BackgroundPanel: View {
         } label: {
             // Like the video editor's None: a dark box, with a blue border while it's the choice.
             let none = doc.background == nil || doc.background?.fill == .transparent
-            Text("None").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 40)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(W.box))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(none ? W.blue : .clear, lineWidth: 2.5))
+            Text("None").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 30)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(W.box))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(none ? W.blue : .clear, lineWidth: 2))
                 .contentShape(Rectangle())
         }
         // Hover darkens, press shrinks: like the video editor's None button.
@@ -249,7 +251,7 @@ struct BackgroundPanel: View {
     }
 
     private func colorRow(_ colors: [UInt32], @ViewBuilder trailing: () -> some View) -> some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 0) {
             ForEach(colors, id: \.self) { hex in
                 let selected = doc.background?.fill == .color(hex)
                 Button { select(.color(hex)) } label: {
@@ -257,8 +259,9 @@ struct BackgroundPanel: View {
                         .overlay(Circle().strokeBorder(selected ? Color.white : .white.opacity(0.15), lineWidth: selected ? 2 : 0.5))
                 }
                 .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
             }
-            trailing()
+            trailing().frame(maxWidth: .infinity)
         }
     }
 
@@ -283,7 +286,12 @@ struct BackgroundPanel: View {
                 .disabled(doc.background == nil || doc.background?.fill == .transparent)
                 labeledSlider("Shadow", value: binding(\.shadow), range: BackgroundStyle.maxShadow).disabled(doc.isWindowCapture)
             }
-            HStack(alignment: .top, spacing: 16) {
+        }
+    }
+
+    /// Where the card sits (alignment) and the canvas's shape (ratio), with Auto-balance.
+    private var placement: some View {
+        HStack(alignment: .top, spacing: 16) {
                 VStack(alignment: .leading, spacing: 8) {
                     sectionTitle("Alignment")
                     Grid(horizontalSpacing: 6, verticalSpacing: 6) {
@@ -299,18 +307,18 @@ struct BackgroundPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 8) {
                     sectionTitle("Ratio")
-                    Picker("", selection: binding(\.ratio)) {
-                        ForEach(BackgroundStyle.Ratio.allCases) { Text($0.menuTitle).tag($0) }
+                    let ratio = binding(\.ratio)
+                    SidebarMenu(title: ratio.wrappedValue.title, help: "The shape of the whole image") {
+                        ForEach(BackgroundStyle.Ratio.allCases) { r in
+                            Toggle(r.menuTitle, isOn: Binding(get: { ratio.wrappedValue == r }, set: { if $0 { ratio.wrappedValue = r } }))
+                        }
                     }
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity)
                     Toggle("Auto-balance", isOn: binding(\.autoBalance)).toggleStyle(.checkbox).font(.system(size: 12.5))
                         .disabled(doc.isWindowCapture)
                         .help("The screenshot's edge color fades into the background around it")
                         .padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
         }
     }
 

@@ -196,15 +196,8 @@ struct AllInOneBar: View {
                 SizeField(value: Int(model.size.height), size: CGSize(width: 44, height: 22), fill: Self.field, weight: .regular, textOpacity: 0.87) {
                     model.resize(CGSize(width: model.size.width, height: CGFloat($0)))
                 }
-                Button { model.toggleFullScreen() } label: {
-                    Image(systemName: model.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 18, height: 15)
-                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Self.buttonLine, lineWidth: 1))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(BarPressStyle())
-                .help("Toggle fullscreen")
+                FullScreenToggle(isFullScreen: model.isFullScreen, size: CGSize(width: 18, height: 15), glyph: 9,
+                                 line: Self.buttonLine) { model.toggleFullScreen() }
                 .padding(.leading, 10)
                 separator.padding(.leading, 12)
                 RatioButton(model: model, ratio: ratio)
@@ -301,12 +294,6 @@ private struct CellPressStyle: ButtonStyle {
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(Color.white.opacity(configuration.isPressed ? 0.09 : hovered ? 0.05 : 0)))
             .scaleEffect(configuration.isPressed ? 0.96 : 1)
-    }
-}
-
-private struct BarPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.opacity(configuration.isPressed ? 0.6 : 1).scaleEffect(configuration.isPressed ? 0.96 : 1)
     }
 }
 
