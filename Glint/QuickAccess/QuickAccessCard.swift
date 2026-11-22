@@ -10,6 +10,7 @@ struct QuickAccessCard: View {
         var annotate: () -> Void
         var pin: () -> Void
         var share: () -> Void
+        var upload: () -> Void
         var hoverChanged: (Bool) -> Void
     }
 
@@ -18,6 +19,7 @@ struct QuickAccessCard: View {
     let hover: HoverState
     private var isHovering: Bool { hover.isHovering }
     private var isEditing: Bool { hover.isEditing }
+    private var upload: CloudShare.State? { CloudShare.shared.states[item.fileURL] }
     /// Lightens dark captures but darkens bright ones so the light buttons stay readable.
     private let hoverScrim: Color
 
@@ -40,9 +42,13 @@ struct QuickAccessCard: View {
                 .clipped()
                 .blur(radius: isHovering ? 14 : 0, opaque: false)
 
-            if item.isRecording, !isHovering { RecordingFooter(item: item) }
+            if item.isRecording, !isHovering, upload == nil { RecordingFooter(item: item) }
 
-            if isHovering, isEditing {
+            if let upload {
+                // Uploading to Glint Cloud: progress instead of the buttons, then "Link copied".
+                Rectangle().fill(hoverScrim)
+                UploadBadge(state: upload)
+            } else if isHovering, isEditing {
                 // Open in an editor: no buttons, a click anywhere brings the editor forward.
                 Rectangle().fill(hoverScrim)
                 Text("Being edited…")
@@ -74,6 +80,9 @@ struct QuickAccessCard: View {
                         CornerButton(symbol: item.isRecording ? "scissors" : "pencil", help: item.isRecording ? "Edit video" : "Annotate",
                                      hintAbove: true, action: actions.annotate)
                         Spacer()
+                        if GlintCloud.isAvailable {
+                            CornerButton(symbol: "cloud.fill", help: "Upload to Glint Cloud and copy the link", hintAbove: true, action: actions.upload)
+                        }
                         CornerButton(symbol: "square.and.arrow.up", help: "Share", hintAbove: true, action: actions.share)
                     }
                 }
@@ -83,8 +92,40 @@ struct QuickAccessCard: View {
         .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(quickAccessBorder, lineWidth: 1))
         .animation(.easeOut(duration: 0.15), value: isHovering)
+        .animation(.easeOut(duration: 0.15), value: upload == nil)
         .opacity(isEditing && !isHovering ? 0.45 : 1)
         .animation(.easeOut(duration: 0.2), value: hover.isEditing)
+    }
+}
+
+/// Upload progress on a card (a ring and the percentage), then a checkmark with "Link copied".
+private struct UploadBadge: View {
+    let state: CloudShare.State
+
+    var body: some View {
+        HStack(spacing: 6) {
+            switch state {
+            case let .uploading(fraction):
+                ZStack {
+                    Circle().stroke(Color.black.opacity(0.15), lineWidth: 2.5)
+                    Circle().trim(from: 0, to: max(0.02, fraction))
+                        .stroke(Color.black.opacity(0.8), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(.linear(duration: 0.15), value: fraction)
+                }
+                .frame(width: 13, height: 13)
+                Text("Uploading \(Int((fraction * 100).rounded()))%").monospacedDigit()
+            case .done:
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .bold))
+                Text("Link copied")
+            }
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(.black.opacity(0.85))
+        .padding(.horizontal, 11)
+        .frame(height: 27)
+        .background(Capsule().fill(buttonFill))
+        .transition(.opacity)
     }
 }
 
@@ -293,39 +334,93 @@ extension CaptureItem {
 }
 
 /// Tooltip that appears after ~1s of hovering, also in non-activating panels where native tooltips don't show.
+/// It floats in its own little window, so it can reach past the edges of the card it belongs to.
 struct DelayedHint: ViewModifier {
     let text: String
     var above = false
-    @State private var visible = false
     @State private var task: Task<Void, Never>?
+    @State private var anchor = HintAnchor()
 
     func body(content: Content) -> some View {
         content
+            .background(HintAnchorView(anchor: anchor))
             .onHover { hovering in
                 task?.cancel()
                 if hovering {
                     task = Task { @MainActor in
                         try? await Task.sleep(for: .seconds(1))
-                        if !Task.isCancelled { withAnimation(.easeOut(duration: 0.12)) { visible = true } }
+                        if !Task.isCancelled { HintPanel.show(text, near: anchor.view, above: above) }
                     }
                 } else {
-                    visible = false
+                    HintPanel.hide()
                 }
             }
-            .overlay(alignment: above ? .top : .bottom) {
-                if visible {
-                    Text(text)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white)
-                        .fixedSize()
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(.black.opacity(0.8)))
-                        .offset(y: above ? -24 : 24)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
+            .onDisappear {
+                task?.cancel()
+                HintPanel.hide()
             }
+    }
+}
+
+/// Where the hovered control is on screen.
+private final class HintAnchor {
+    weak var view: NSView?
+}
+
+private struct HintAnchorView: NSViewRepresentable {
+    let anchor: HintAnchor
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
+}
+
+/// The one hint on screen: a dark capsule just above or below its control, over the card's window.
+private enum HintPanel {
+    private static var panel: NSPanel?
+
+    static func show(_ text: String, near view: NSView?, above: Bool) {
+        hide()
+        guard let view, let window = view.window, let screen = window.screen else { return }
+        let control = window.convertToScreen(view.convert(view.bounds, to: nil))
+        let host = NSHostingView(rootView: HintBubble(text: text))
+        let size = host.fittingSize
+        var origin = CGPoint(x: control.midX - size.width / 2, y: above ? control.maxY + 2 : control.minY - size.height - 2)
+        let bounds = screen.visibleFrame.insetBy(dx: 4, dy: 4)
+        origin.x = min(max(origin.x, bounds.minX), bounds.maxX - size.width)
+        let panel = NSPanel(contentRect: CGRect(origin: origin, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.contentView = host
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = 1 }
+        self.panel = panel
+    }
+
+    static func hide() {
+        panel?.orderOut(nil)
+        panel = nil
+    }
+}
+
+private struct HintBubble: View {
+    let text: String
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.white)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(Capsule().fill(.black.opacity(0.8)))
     }
 }
 

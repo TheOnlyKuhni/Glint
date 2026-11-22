@@ -756,8 +756,6 @@ private struct AddImagePanel: View {
                                 help: "Add an image file", action: actions.chooseImage)
             }
             .sectionBreak()
-            InfoBox { Text("The image is added as an object: drag it to move it, drag its corners to resize it. The canvas grows to fit it.") }
-                .padding(.top, 6)
         }
     }
 }

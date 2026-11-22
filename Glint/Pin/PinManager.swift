@@ -346,6 +346,9 @@ final class PinWindow: NSPanel, NSDraggingSource {
         add("Open Annotation Tool...", "e") { [weak self] in self?.annotate() }
         add("Copy to Clipboard", "c") { [weak self] in self.map { Clipboard.copy($0.item) } }
         add("Share...") { [weak self] in self?.share() }
+        if GlintCloud.isAvailable {
+            add("Upload to Glint Cloud") { [weak self] in self.map { CloudShare.shared.share($0.item.fileURL) } }
+        }
         add("Extract text") { [weak self] in self?.extractText() }
         add("Save As...", "s") { [weak self] in
             guard let self else { return }

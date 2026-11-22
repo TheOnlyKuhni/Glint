@@ -93,6 +93,7 @@ final class QuickAccessManager {
             annotate: { [weak self] in self?.annotate(entry) },
             pin: { [weak self] in item.isRecording ? QuickLook.show(item.fileURL) : self?.pin(entry) },
             share: { [weak panel] in panel.map { QuickAccessManager.share(item, from: $0) } },
+            upload: { CloudShare.shared.share(item.fileURL) },
             hoverChanged: { _ in }
         ), hover: hover)
         let host = NSHostingView(rootView: card)

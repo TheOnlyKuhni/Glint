@@ -1,0 +1,443 @@
+// Glint Cloud (Beta): stores Glint captures in R2 and serves them as share links.
+//
+// The app registers once for an install token, then uploads files with it. Each install has a fixed storage
+// quota; every upload expires after KEEP_DAYS. Share pages live at /<id>, the file itself at /<id>.<ext>.
+//
+// The service never leaves Cloudflare's free tier: Workers and D1 stop at their free limits on their own, and R2 (the
+// only part that would bill) is capped here: total storage, and R2 writes and reads per calendar month.
+
+import { errorPage, homePage, sharePage, termsPage } from "./pages";
+
+export interface Env {
+  FILES: R2Bucket;
+  DB: D1Database;
+  QUOTA_BYTES: string;
+  MAX_FILE_BYTES: string;
+  KEEP_DAYS: string;
+  UPLOADS_PER_HOUR: string;
+  REGISTRATIONS_PER_IP_PER_DAY: string;
+  UPLOADS_ENABLED: string;
+  STORAGE_LIMIT_BYTES: string;
+  MONTHLY_WRITES_LIMIT: string;
+  MONTHLY_READS_LIMIT: string;
+  /** Secret: where reports and takedown requests go. */
+  REPORT_EMAIL?: string;
+  /** Optional secret mixed into stored IP hashes (`wrangler secret put IP_SALT`). */
+  IP_SALT?: string;
+  /** Secret: where "Request More Space" pings go (an ntfy.sh topic URL, or a Discord webhook). */
+  NOTIFY_URL?: string;
+}
+
+interface Install {
+  id: string;
+  quota_bytes: number;
+  used_bytes: number;
+  disabled: number;
+}
+
+export interface Upload {
+  id: string;
+  install_id: string;
+  name: string;
+  content_type: string;
+  size: number;
+  created_at: number;
+  expires_at: number;
+  views: number;
+  blocked: number;
+  /** Pixels per point of the screen it was captured on (2 on Retina), so pages show it at its real size. */
+  scale: number;
+}
+
+/** What may be uploaded: Glint's own output formats only. Nothing a browser would run (HTML, SVG) is accepted. */
+export const types: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  heic: "image/heic",
+  tiff: "image/tiff",
+  gif: "image/gif",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  m4v: "video/mp4",
+};
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    try {
+      return await route(request, env);
+    } catch (error) {
+      console.error(error);
+      return json({ error: "server_error", message: "Something went wrong on the server. Please try again." }, 500);
+    }
+  },
+
+  async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    await sweepExpired(env);
+  },
+} satisfies ExportedHandler<Env>;
+
+async function route(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method;
+
+  if (path.startsWith("/v1/")) {
+    if (method === "POST" && path === "/v1/register") return register(request, env);
+    const install = await authenticate(request, env);
+    if (!install) return json({ error: "unauthorized", message: "This Mac isn't registered with Glint Cloud." }, 401);
+    if (method === "GET" && path === "/v1/usage") return usage(install, env);
+    if (method === "POST" && path === "/v1/uploads") return upload(request, install, env, url.origin);
+    if (method === "DELETE" && path === "/v1/uploads") return deleteAll(install, env);
+    if (method === "POST" && path === "/v1/space-request") return requestSpace(request, install, env);
+    const match = path.match(/^\/v1\/uploads\/([A-Za-z0-9]{10})$/);
+    if (method === "DELETE" && match) return deleteOne(match[1], install, env);
+    return json({ error: "not_found", message: "Unknown request." }, 404);
+  }
+
+  if (method !== "GET" && method !== "HEAD") return new Response("Method not allowed", { status: 405 });
+  if (path === "/") return html(homePage());
+  if (path === "/terms") return html(termsPage(env));
+
+  // /<id> = share page, /<id>.<ext> = the file.
+  const [, id, ext] = path.match(/^\/([A-Za-z0-9]{10})(?:\.([a-z0-9]{2,4}))?$/) ?? [];
+  if (!id) return html(errorPage("Not found", "There's nothing at this address."), 404);
+  const row = await env.DB.prepare("SELECT * FROM uploads WHERE id = ?").bind(id).first<Upload>();
+  if (!row || row.expires_at <= now()) {
+    return html(errorPage("Link expired", "This file was deleted or has expired."), 410);
+  }
+  if (row.blocked) return html(errorPage("Removed", "This file was removed for violating the Glint Cloud terms."), 451);
+  if (ext) return serveFile(request, row, env, url.searchParams.has("download"));
+  if (method === "GET") {
+    await env.DB.prepare("UPDATE uploads SET views = views + 1 WHERE id = ?").bind(id).run();
+  }
+  return html(sharePage(row, url.origin, env), 200, { "Cache-Control": "no-store" });
+}
+
+// MARK: App API
+
+/** Hands out a new install token. Only its hash is kept. */
+async function register(request: Request, env: Env): Promise<Response> {
+  const ipHash = await sha256((request.headers.get("CF-Connecting-IP") ?? "local") + (env.IP_SALT ?? ""));
+  const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM installs WHERE ip_hash = ? AND created_at > ?")
+    .bind(ipHash, now() - 86_400).first<{ n: number }>();
+  if ((recent?.n ?? 0) >= int(env.REGISTRATIONS_PER_IP_PER_DAY)) {
+    return json({ error: "rate_limited", message: "Too many new registrations from this network today. Try again tomorrow." }, 429);
+  }
+  const token = "gc_" + randomString(40);
+  const id = randomString(16);
+  await env.DB.prepare("INSERT INTO installs (id, token_hash, ip_hash, created_at, quota_bytes) VALUES (?, ?, ?, ?, ?)")
+    .bind(id, await sha256(token), ipHash, now(), int(env.QUOTA_BYTES)).run();
+  return json({ token, quota: int(env.QUOTA_BYTES), keepDays: int(env.KEEP_DAYS) }, 201);
+}
+
+async function authenticate(request: Request, env: Env): Promise<Install | null> {
+  const token = request.headers.get("Authorization")?.match(/^Bearer (gc_[A-Za-z0-9]+)$/)?.[1];
+  if (!token) return null;
+  return env.DB.prepare("SELECT id, quota_bytes, used_bytes, disabled FROM installs WHERE token_hash = ?")
+    .bind(await sha256(token)).first<Install>();
+}
+
+async function usage(install: Install, env: Env): Promise<Response> {
+  const stats = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(MAX(size), 0) AS largest FROM uploads WHERE install_id = ?")
+    .bind(install.id).first<{ n: number; largest: number }>();
+  const asked = await env.DB.prepare("SELECT MAX(created_at) AS at FROM space_requests WHERE install_id = ?")
+    .bind(install.id).first<{ at: number | null }>();
+  return json({
+    used: install.used_bytes,
+    quota: install.quota_bytes,
+    uploads: stats?.n ?? 0,
+    largestUpload: stats?.largest ?? 0,
+    spaceRequestedAt: asked?.at ? new Date(asked.at * 1000).toISOString() : null,
+    maxFileSize: int(env.MAX_FILE_BYTES),
+    keepDays: int(env.KEEP_DAYS),
+    uploadsEnabled: env.UPLOADS_ENABLED === "true" && !install.disabled,
+  });
+}
+
+/**
+ * Stores the request body. Headers: `Content-Length` (required), `X-Glint-Filename` (percent-encoded file name; its
+ * extension picks the type), `X-Glint-Scale` (optional: 2 for a Retina screenshot). The quota is reserved before the file is written and given back if writing fails.
+ */
+async function upload(request: Request, install: Install, env: Env, origin: string): Promise<Response> {
+  if (env.UPLOADS_ENABLED !== "true") {
+    return json({ error: "uploads_paused", message: "Glint Cloud isn't taking new uploads right now. Existing links still work." }, 503);
+  }
+  if (install.disabled) return json({ error: "disabled", message: "Uploads from this Mac have been turned off." }, 403);
+
+  const name = cleanName(decodeURIComponentSafe(request.headers.get("X-Glint-Filename") ?? ""));
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  const contentType = types[ext];
+  if (!name || !contentType) return json({ error: "unsupported_type", message: "Only screenshots, GIFs and videos can be uploaded." }, 415);
+
+  const scale = Math.min(3, Math.max(1, Number.parseInt(request.headers.get("X-Glint-Scale") ?? "1", 10) || 1));
+  const size = Number(request.headers.get("Content-Length"));
+  if (!Number.isSafeInteger(size) || size <= 0 || !request.body) {
+    return json({ error: "length_required", message: "The upload had no size." }, 411);
+  }
+  const maxFile = int(env.MAX_FILE_BYTES);
+  if (size > maxFile) {
+    return json({ error: "file_too_large", message: `Files can be up to ${megabytes(maxFile)} in the beta.`, maxFileSize: maxFile }, 413);
+  }
+
+  const lastHour = await env.DB.prepare("SELECT COUNT(*) AS n FROM uploads WHERE install_id = ? AND created_at > ?")
+    .bind(install.id, now() - 3600).first<{ n: number }>();
+  if ((lastHour?.n ?? 0) >= int(env.UPLOADS_PER_HOUR)) {
+    return json({ error: "rate_limited", message: "That's a lot of uploads in one hour. Please wait a little." }, 429);
+  }
+
+  // The whole service stays inside R2's free storage.
+  const total = await env.DB.prepare("SELECT COALESCE(SUM(used_bytes), 0) AS bytes FROM installs").first<{ bytes: number }>();
+  if ((total?.bytes ?? 0) + size > int(env.STORAGE_LIMIT_BYTES)) {
+    return json({ error: "service_full", message: "Glint Cloud is full right now. Please try again in a few days, when older uploads have expired." }, 507);
+  }
+  // Reserve the space in one statement, so two uploads at once can't both squeeze past the quota.
+  const reserved = await env.DB.prepare(
+    "UPDATE installs SET used_bytes = used_bytes + ?1 WHERE id = ?2 AND used_bytes + ?1 <= quota_bytes",
+  ).bind(size, install.id).run();
+  if (!reserved.meta.changes) {
+    return json({
+      error: "quota_exceeded",
+      message: `This file doesn't fit in your Glint Cloud storage (${megabytes(install.used_bytes)} of ${megabytes(install.quota_bytes)} used). Delete some uploads, wait until older ones expire, or request more space in Settings › Cloud.`,
+      used: install.used_bytes,
+      quota: install.quota_bytes,
+    }, 413);
+  }
+
+  if ((await meter(env, "writes")) > int(env.MONTHLY_WRITES_LIMIT)) {
+    await refund(env, install.id, size);
+    return json({ error: "monthly_limit", message: "Glint Cloud reached its upload limit for this month. Uploads work again on the 1st." }, 503);
+  }
+
+  const id = randomString(10);
+  const created = now();
+  const expires = created + int(env.KEEP_DAYS) * 86_400;
+  try {
+    const object = await env.FILES.put(id, request.body, {
+      httpMetadata: { contentType },
+      customMetadata: { install: install.id, name },
+    });
+    if (object.size !== size) throw new Error(`size mismatch: ${object.size} vs ${size}`);
+    await env.DB.prepare(
+      "INSERT INTO uploads (id, install_id, name, content_type, size, created_at, expires_at, scale) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).bind(id, install.id, name, contentType, size, created, expires, scale).run();
+  } catch (error) {
+    console.error("upload failed", error);
+    await env.FILES.delete(id);
+    await refund(env, install.id, size);
+    return json({ error: "upload_failed", message: "The upload didn't finish. Please try again." }, 500);
+  }
+
+  return json({
+    id,
+    url: `${origin}/${id}`,
+    fileURL: `${origin}/${id}.${ext}`,
+    expiresAt: new Date(expires * 1000).toISOString(),
+    size,
+    used: install.used_bytes + size,
+    quota: install.quota_bytes,
+  }, 201);
+}
+
+/**
+ * "Request More Space": recorded, and pinged to the owner (NOTIFY_URL). Body: `{"message": "…"}` (optional). Once a day
+ * per install. The owner raises a quota with `UPDATE installs SET quota_bytes = … WHERE id = '…'`.
+ */
+async function requestSpace(request: Request, install: Install, env: Env): Promise<Response> {
+  const last = await env.DB.prepare("SELECT MAX(created_at) AS at FROM space_requests WHERE install_id = ?")
+    .bind(install.id).first<{ at: number | null }>();
+  if (last?.at && last.at > now() - 86_400) {
+    return json({ error: "already_requested", message: "You already asked for more space today. It shows here once it's granted." }, 429);
+  }
+  const body = await request.json<{ message?: unknown }>().catch(() => ({ message: undefined }));
+  const message = typeof body.message === "string" ? body.message.replace(/[\u0000-\u001f\u007f]+/g, " ").trim().slice(0, 1000) : "";
+  await env.DB.prepare("INSERT INTO space_requests (install_id, created_at, message, used_bytes, quota_bytes) VALUES (?, ?, ?, ?, ?)")
+    .bind(install.id, now(), message, install.used_bytes, install.quota_bytes).run();
+
+  const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM uploads WHERE install_id = ?").bind(install.id).first<{ n: number }>();
+  const text = [
+    `Install ${install.id} uses ${megabytes(install.used_bytes)} of ${megabytes(install.quota_bytes)} (${count?.n ?? 0} uploads).`,
+    message ? `Message: ${message}` : "No message.",
+    `Raise it: UPDATE installs SET quota_bytes = ${install.quota_bytes * 2} WHERE id = '${install.id}'`,
+  ].join("\n");
+  await notify(env, "Glint Cloud: more space requested", text);
+  return json({ requested: true }, 201);
+}
+
+/** A push to the owner. ntfy.sh topics take plain text; Discord webhooks take JSON. Failures are only logged. */
+async function notify(env: Env, title: string, text: string): Promise<void> {
+  if (!env.NOTIFY_URL) return;
+  try {
+    const discord = env.NOTIFY_URL.includes("discord.com/api/webhooks");
+    const response = await fetch(env.NOTIFY_URL, discord
+      ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: `**${title}**\n${text}` }) }
+      : { method: "POST", headers: { Title: title, Tags: "cloud" }, body: text });
+    if (!response.ok) console.error("notify failed", response.status);
+  } catch (error) {
+    console.error("notify failed", error);
+  }
+}
+
+async function deleteOne(id: string, install: Install, env: Env): Promise<Response> {
+  const row = await env.DB.prepare("SELECT id, install_id, size FROM uploads WHERE id = ? AND install_id = ?")
+    .bind(id, install.id).first<Pick<Upload, "id" | "install_id" | "size">>();
+  // Already gone (expired, or deleted from another place) counts as done.
+  if (row) await remove(env, [row]);
+  return json({ deleted: row ? 1 : 0 });
+}
+
+async function deleteAll(install: Install, env: Env): Promise<Response> {
+  let deleted = 0;
+  for (;;) {
+    const { results } = await env.DB.prepare("SELECT id, install_id, size FROM uploads WHERE install_id = ? LIMIT 500")
+      .bind(install.id).all<Pick<Upload, "id" | "install_id" | "size">>();
+    if (!results.length) break;
+    await remove(env, results);
+    deleted += results.length;
+  }
+  // Whatever got out of step (a crash between steps) is reset: nothing is stored any more.
+  await env.DB.prepare("UPDATE installs SET used_bytes = 0 WHERE id = ?").bind(install.id).run();
+  return json({ deleted });
+}
+
+// MARK: Serving files
+
+/** The file itself, with range requests (video seeking) and conditional requests. */
+async function serveFile(request: Request, row: Upload, env: Env, download: boolean): Promise<Response> {
+  if ((await meter(env, "reads")) > int(env.MONTHLY_READS_LIMIT)) {
+    return new Response("Glint Cloud reached its limit for this month. This file can be seen again on the 1st.", { status: 503 });
+  }
+  const headers = new Headers({
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "public, max-age=600",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+  });
+  if (request.method === "HEAD") {
+    const head = await env.FILES.head(row.id);
+    if (!head) return new Response(null, { status: 404 });
+    headers.set("Content-Type", row.content_type);
+    headers.set("Content-Length", String(head.size));
+    headers.set("ETag", head.httpEtag);
+    return new Response(null, { headers });
+  }
+
+  const object = await env.FILES.get(row.id, { range: request.headers, onlyIf: request.headers });
+  if (!object) return new Response("Not found", { status: 404 });
+  headers.set("Content-Type", row.content_type);
+  headers.set("ETag", object.httpEtag);
+  if (!("body" in object)) return new Response(null, { status: 304, headers });
+
+  const range = object.range as { offset?: number; length?: number; suffix?: number } | undefined;
+  if (range && request.headers.has("Range")) {
+    const start = range.suffix !== undefined ? object.size - range.suffix : (range.offset ?? 0);
+    const length = range.suffix ?? range.length ?? object.size - start;
+    headers.set("Content-Range", `bytes ${start}-${start + length - 1}/${object.size}`);
+    headers.set("Content-Length", String(length));
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers.set("Content-Length", String(object.size));
+  return new Response(object.body, { headers });
+}
+
+// MARK: Clean-up
+
+/** Deletes expired uploads and gives their space back. Runs daily from the cron trigger. */
+export async function sweepExpired(env: Env): Promise<number> {
+  let swept = 0;
+  for (let round = 0; round < 20; round++) {
+    const { results } = await env.DB.prepare("SELECT id, install_id, size FROM uploads WHERE expires_at <= ? LIMIT 500")
+      .bind(now()).all<Pick<Upload, "id" | "install_id" | "size">>();
+    if (!results.length) break;
+    await remove(env, results);
+    swept += results.length;
+  }
+  return swept;
+}
+
+/** Deletes files and their rows, and gives their space back to their installs. */
+async function remove(env: Env, rows: Pick<Upload, "id" | "install_id" | "size">[]): Promise<void> {
+  await env.FILES.delete(rows.map((r) => r.id));
+  await env.DB.batch(rows.flatMap((r) => [
+    env.DB.prepare("DELETE FROM uploads WHERE id = ?").bind(r.id),
+    env.DB.prepare("UPDATE installs SET used_bytes = MAX(0, used_bytes - ?) WHERE id = ?").bind(r.size, r.install_id),
+  ]));
+}
+
+/**
+ * Counts one R2 operation of this calendar month (writes = Class A, reads = Class B) and returns the month's total.
+ * If D1 can't count (it's at its own free limit), the operation is refused rather than risking R2 charges.
+ */
+async function meter(env: Env, kind: "writes" | "reads"): Promise<number> {
+  const month = new Date().toISOString().slice(0, 7);
+  const row = await env.DB.prepare(
+    `INSERT INTO meter (month, ${kind}) VALUES (?, 1) ON CONFLICT (month) DO UPDATE SET ${kind} = ${kind} + 1 RETURNING ${kind} AS n`,
+  ).bind(month).first<{ n: number }>().catch(() => null);
+  return row?.n ?? Number.POSITIVE_INFINITY;
+}
+
+async function refund(env: Env, installID: string, size: number): Promise<void> {
+  await env.DB.prepare("UPDATE installs SET used_bytes = MAX(0, used_bytes - ?) WHERE id = ?").bind(size, installID).run();
+}
+
+// MARK: Helpers
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+  });
+}
+
+function html(body: string, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'",
+      ...extra,
+    },
+  });
+}
+
+function now(): number {
+  return Math.floor(Date.now() / 1000);
+}
+
+function int(value: string): number {
+  return Number.parseInt(value, 10);
+}
+
+export function megabytes(bytes: number): string {
+  if (bytes < 1_000_000) return `${bytes > 0 ? Math.max(1, Math.round(bytes / 1000)) : 0} KB`;
+  return bytes >= 1_000_000_000 ? `${(bytes / 1_000_000_000).toFixed(1)} GB` : `${Math.round(bytes / 1_000_000)} MB`;
+}
+
+const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+/** Random letters and digits (62 symbols; the modulo bias of 256 % 62 is negligible for ids). */
+function randomString(length: number): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
+  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
+}
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** A file name that's safe to store and show: no paths or control characters, at most 200 characters. */
+function cleanName(name: string): string {
+  return name.replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(-200);
+}
+
+function decodeURIComponentSafe(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return "";
+  }
+}

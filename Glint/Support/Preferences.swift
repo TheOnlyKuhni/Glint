@@ -151,6 +151,10 @@ enum Prefs {
     static let editorTabs = Pref(key: "editor.tabs", defaultValue: EditorTabs.system)
     static let editorNewTabShortcut = Pref(key: "editor.newTabShortcut", defaultValue: "17:1048576")
 
+    // MARK: Cloud
+    /// The first upload explained what Glint Cloud does and the user went ahead.
+    static let cloudAcceptedTerms = Pref(key: "cloud.acceptedTerms", defaultValue: false)
+
     // MARK: Advanced
     static let askForName = Pref(key: "advanced.askForName", defaultValue: false)
     static let fileNameFormat = Pref(key: "advanced.fileNameFormat", defaultValue: "Glint {yyyy}-{MM}-{dd} at {HH}.{mm}.{ss}")

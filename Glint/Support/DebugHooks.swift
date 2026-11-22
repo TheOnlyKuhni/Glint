@@ -27,6 +27,7 @@ import ScreenCaptureKit
 ///     glint://debug-state   (logs the frontmost video editor's playhead and timeline scroll)
 ///     glint://debug-key?…&queue=1   (through the app's event queue, so event monitors see it)
 ///     glint://debug-drag?…&hold=1   (no mouse-up at the end), glint://debug-mouseup?x=&y=
+///     glint://debug-upload?path=   (Glint Cloud upload of a file, as the Quick Access link button)
 ///     glint://debug-capture-area?x=&y=&w=&h=   (the capture flow for a rect, no selection UI)
 ///     glint://debug-capture-window?id=   (window capture of a CGWindowID)
 ///     glint://debug-record?x=&y=&w=&h=&seconds=3&mode=video|gif|studio[&cx=&cy=]   (a recording of a rect, no selection UI;
@@ -52,6 +53,11 @@ enum DebugHooks {
         }
         if command == "debug-history" {
             CaptureHistory.shared.show()
+            return true
+        }
+        if command == "debug-upload", let path = query["path"] {
+            // What the Quick Access link button does for a file: upload to Glint Cloud (or copy its link).
+            CloudShare.shared.share(URL(fileURLWithPath: path))
             return true
         }
         if command == "debug-support-note" {

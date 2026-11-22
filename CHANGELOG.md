@@ -6,12 +6,18 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 
 ### Added
 
+- Glint Cloud (beta): the link button on a Quick Access card (also in Capture History and a pin's menu) uploads the
+  capture and copies a share link. Uploads expire after 30 days, each Mac has a fixed amount of storage, and
+  Settings › Cloud shows what's used and deletes all uploads. Shown once the build has a Glint Cloud address; the
+  service itself is in `Cloud/`
 - Capture History: drag a capture straight out into another app; ⌘-click marks several to drag (or restore with Return)
   at once
 - The magnifier also shows while picking an area to record, for a scrolling capture and in All-In-One
 
 ### Changed
 
+- Hover hints on Quick Access cards reach past the card's edges instead of being cut off
+- The Add Image panel no longer shows a long hint at the bottom
 - Editor sidebars (Annotate, Background, Add Image, Crop, Resize) are grouped into clearly separated sections, with
   drop-downs in the sidebar's own style; Crop and Resize show the resulting size next to their button
 - Recordings and video exports are much smaller: bitrates fit screen content instead of camera video

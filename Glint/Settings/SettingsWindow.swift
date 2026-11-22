@@ -2,10 +2,14 @@ import AppKit
 import SwiftUI
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, shortcuts, quickAccess, wallpaper, screenshots, recording, annotate, advanced, about
+    case general, shortcuts, quickAccess, wallpaper, screenshots, recording, annotate, cloud, advanced, about
     var id: String { rawValue }
 
-    static let sidebar: [SettingsPane] = [.general, .shortcuts, .quickAccess, .wallpaper, .screenshots, .recording, .annotate, .advanced]
+    /// Cloud only shows when this build has a Glint Cloud address.
+    static var sidebar: [SettingsPane] {
+        [.general, .shortcuts, .quickAccess, .wallpaper, .screenshots, .recording, .annotate, .cloud, .advanced]
+            .filter { $0 != .cloud || GlintCloud.isAvailable }
+    }
 
     var title: String {
         switch self {
@@ -16,6 +20,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .screenshots: "Screenshots"
         case .recording: "Screen Recording"
         case .annotate: "Annotate"
+        case .cloud: "Cloud"
         case .advanced: "Advanced"
         case .about: "About"
         }
@@ -30,6 +35,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .screenshots: .symbol("camera.fill", size: 14)
         case .recording: .symbol("video.fill", size: 14)
         case .annotate: .symbol("highlighter", size: 14)
+        case .cloud: .symbol("cloud.fill", size: 12.5)
         case .advanced: .symbol("wrench.and.screwdriver.fill", size: 12.5)
         case .about: .symbol("info.circle.fill", size: 16)
         }
@@ -44,6 +50,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .screenshots: (0x4594F7, 0x2E64F5)
         case .recording: (0xC94662, 0xB83846)
         case .annotate: (0xE59C40, 0xDC7232)
+        case .cloud: (0x5BB8F2, 0x3A8FE3)
         case .advanced: (0x8048C8, 0x5731B0)
         }
     }
@@ -57,6 +64,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .screenshots: ScreenshotsSettingsView()
         case .recording: RecordingSettingsView()
         case .annotate: AnnotateSettingsView()
+        case .cloud: CloudSettingsView()
         case .advanced: AdvancedSettingsView()
         case .about: AboutSettingsView()
         }
