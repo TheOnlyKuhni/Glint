@@ -80,6 +80,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         add(.pinImage, title: "Pin to the Screen…", symbol: "pin")
         menu.addItem(.separator())
         add(.openHistory, title: "Capture History…", symbol: "clock.arrow.trianglehead.counterclockwise.rotate.90")
+        if GlintCloud.isAvailable { add(.uploadLastCapture, title: "Upload Last Capture", symbol: "cloud") }
         menu.addItem(.separator())
         menu.addItem(item(title: "About Glint…", key: "", action: #selector(openAbout)))
         menu.addItem(item(title: "Check for Updates…", key: "", action: #selector(checkForUpdates)))
@@ -137,6 +138,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         .annotateFile: "Open an image in the Annotate editor.",
         .pinImage: "Keep an image floating above all windows.",
         .openHistory: "Browse and restore recent captures.",
+        .uploadLastCapture: "Upload the newest capture to Glint Cloud and copy its link.",
     ]
 
     @objc private func performAction(_ sender: NSMenuItem) {

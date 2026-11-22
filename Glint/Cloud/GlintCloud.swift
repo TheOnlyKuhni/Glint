@@ -41,6 +41,18 @@ enum GlintCloud {
         let expiresAt: Date
     }
 
+    /// One of this Mac's uploads, as the service lists it.
+    struct RemoteUpload: Decodable, Identifiable, Equatable {
+        let id: String
+        let name: String
+        let size: Int64
+        let url: URL
+        let fileURL: URL
+        let createdAt: Date
+        let expiresAt: Date
+        let views: Int
+    }
+
     /// What the service said went wrong, in words for the user.
     struct Failure: LocalizedError {
         let code: String
@@ -93,6 +105,13 @@ enum GlintCloud {
     /// Deletes one upload. One that's already gone counts as deleted.
     static func delete(id: String) async throws {
         _ = try await send(path: "v1/uploads/\(id)", method: "DELETE")
+    }
+
+    /// This Mac's uploads, newest first (empty before the first upload).
+    static func uploads() async throws -> [RemoteUpload] {
+        guard isRegistered else { return [] }
+        struct List: Decodable { let uploads: [RemoteUpload] }
+        return try decode(List.self, from: await send(path: "v1/uploads")).uploads
     }
 
     /// Asks the owner for more storage for this Mac ("Request More Space"). Once a day.

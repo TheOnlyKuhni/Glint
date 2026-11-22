@@ -385,7 +385,7 @@ final class PinWindow: NSPanel, NSDraggingSource {
 
     private func share() {
         guard let view = contentView else { return }
-        NSSharingServicePicker(items: [item.fileURL]).show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        SharePicker.show(item.fileURL, relativeTo: view.bounds, of: view, preferredEdge: .maxY)
     }
 
     private func extractText() {

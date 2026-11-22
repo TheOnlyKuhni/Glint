@@ -56,6 +56,26 @@ final class GIFTrimmer: NSWindowController, NSWindowDelegate {
         playerView.frame = window.contentView?.bounds ?? .zero
         playerView.autoresizingMask = [.width, .height]
         window.contentView = playerView
+        addShareButton(to: window)
+    }
+
+    /// Share (with Glint Cloud) in the title bar's right end. It shares the GIF as saved, before any trim in progress.
+    private func addShareButton(to window: NSWindow) {
+        let button = NSButton(image: NSImage(systemSymbolName: "square.and.arrow.up", accessibilityDescription: "Share")!,
+                              target: self, action: #selector(share(_:)))
+        button.isBordered = false
+        button.toolTip = "Share the GIF"
+        button.frame = CGRect(x: 6, y: 4, width: 28, height: 22)
+        let container = NSView(frame: CGRect(x: 0, y: 0, width: 40, height: 28))
+        container.addSubview(button)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.layoutAttribute = .trailing
+        accessory.view = container
+        window.addTitlebarAccessoryViewController(accessory)
+    }
+
+    @objc private func share(_ sender: NSButton) {
+        SharePicker.show(sourceFile, relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
     }
 
     required init?(coder: NSCoder) { fatalError() }

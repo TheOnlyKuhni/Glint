@@ -10,6 +10,12 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
   capture and copies a share link. Uploads expire after 30 days, each Mac has a fixed amount of storage, and
   Settings › Cloud shows what's used and deletes all uploads. Shown once the build has a Glint Cloud address; the
   service itself is in `Cloud/`
+- Glint Cloud everywhere: "Upload to Glint Cloud" as an after-capture action, an "Upload Last Capture" menu bar item
+  and shortcut (`glint://upload-last-capture`), and Glint Cloud in every Share menu (Quick Access, pins, both
+  editors, and a new Share button in the GIF trimmer)
+- Settings › Cloud lists this Mac's uploads (views, expiry, copy, open, delete) and lets you choose what's copied:
+  the share link, the direct file link or Markdown
+- Share pages have a Report form; reports reach the owner as a push notification with Take Down buttons
 - Capture History: drag a capture straight out into another app; ⌘-click marks several to drag (or restore with Return)
   at once
 - The magnifier also shows while picking an area to record, for a scrolling capture and in All-In-One

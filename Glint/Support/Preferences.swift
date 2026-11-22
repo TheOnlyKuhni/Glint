@@ -154,6 +154,8 @@ enum Prefs {
     // MARK: Cloud
     /// The first upload explained what Glint Cloud does and the user went ahead.
     static let cloudAcceptedTerms = Pref(key: "cloud.acceptedTerms", defaultValue: false)
+    /// What the clipboard gets after an upload.
+    static let cloudCopyFormat = Pref(key: "cloud.copyFormat", defaultValue: CloudCopyFormat.link)
 
     // MARK: Advanced
     static let askForName = Pref(key: "advanced.askForName", defaultValue: false)
@@ -197,7 +199,7 @@ enum Prefs {
 enum CaptureKind: String { case screenshot, recording }
 
 enum AfterCaptureAction: String, CaseIterable, Identifiable {
-    case showQuickAccess, copyToClipboard, save, openAnnotate, pin, openVideoEditor
+    case showQuickAccess, copyToClipboard, save, openAnnotate, pin, openVideoEditor, uploadToCloud
     var id: String { rawValue }
 
     var title: String {
@@ -208,6 +210,7 @@ enum AfterCaptureAction: String, CaseIterable, Identifiable {
         case .openAnnotate: "Open Annotate tool"
         case .pin: "Pin to the screen"
         case .openVideoEditor: "Open Video Editor"
+        case .uploadToCloud: "Upload to Glint Cloud"
         }
     }
 
@@ -325,6 +328,18 @@ enum AudioTracks: String, CaseIterable, Identifiable {
     case single, separate
     var id: String { rawValue }
     var title: String { self == .single ? "Single track" : "Separate tracks" }
+}
+
+enum CloudCopyFormat: String, CaseIterable, Identifiable {
+    case link, file, markdown
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .link: "Link to the share page"
+        case .file: "Direct link to the file"
+        case .markdown: "Markdown"
+        }
+    }
 }
 
 enum ClipboardMode: String, CaseIterable, Identifiable {

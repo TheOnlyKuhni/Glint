@@ -557,7 +557,7 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     private func share(from view: NSView) {
         guard let file = exportedFile() else { return }
-        NSSharingServicePicker(items: [file]).show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+        SharePicker.show(file, relativeTo: view.bounds, of: view, preferredEdge: .minY)
     }
 
     func zoom(by factor: CGFloat) { setZoom(scrollView.magnification * factor) }

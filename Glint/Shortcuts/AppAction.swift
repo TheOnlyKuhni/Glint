@@ -19,6 +19,8 @@ enum AppAction: String, CaseIterable, Identifiable {
     case pinImage, togglePins, closeAllPins, pinLastScreenshot
     // Annotate
     case annotateFile, annotateClipboard, annotateLastScreenshot
+    // Glint Cloud
+    case uploadLastCapture
 
     var id: String { rawValue }
 
@@ -56,6 +58,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .annotateFile: "Open File"
         case .annotateClipboard: "Open From Clipboard"
         case .annotateLastScreenshot: "Annotate Last Screenshot"
+        case .uploadLastCapture: "Upload Last Capture to Glint Cloud"
         }
     }
 
@@ -84,7 +87,10 @@ struct ShortcutSection: Identifiable {
     let groups: [[AppAction]]
     var id: String { title }
 
-    static let all: [ShortcutSection] = [
+    /// Glint Cloud's section only shows when this build has a Glint Cloud address.
+    static var all: [ShortcutSection] { sections.filter { $0.title != "Glint Cloud" || GlintCloud.isAvailable } }
+
+    private static let sections: [ShortcutSection] = [
         .init(title: "General", symbol: "gearshape.fill",
               groups: [[.allInOne, .toggleDesktopIcons, .openHistory, .restoreLastCapture]]),
         .init(title: "Screenshots", symbol: "camera.fill",
@@ -101,5 +107,6 @@ struct ShortcutSection: Identifiable {
               groups: [[.pinImage, .togglePins, .closeAllPins, .pinLastScreenshot]]),
         .init(title: "Annotate", symbol: "square.and.pencil",
               groups: [[.annotateFile, .annotateClipboard, .annotateLastScreenshot]]),
+        .init(title: "Glint Cloud", symbol: "cloud.fill", groups: [[.uploadLastCapture]]),
     ]
 }

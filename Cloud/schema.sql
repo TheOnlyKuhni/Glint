@@ -46,3 +46,15 @@ CREATE TABLE IF NOT EXISTS meter (
   writes INTEGER NOT NULL DEFAULT 0,
   reads  INTEGER NOT NULL DEFAULT 0
 );
+
+-- Reports sent with the Report link on share pages (the owner gets a ping with Take Down buttons).
+CREATE TABLE IF NOT EXISTS reports (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  upload_id  TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  reason     TEXT NOT NULL,
+  details    TEXT NOT NULL DEFAULT '',
+  contact    TEXT NOT NULL DEFAULT '',
+  ip_hash    TEXT
+);
+CREATE INDEX IF NOT EXISTS reports_ip ON reports (ip_hash, created_at);

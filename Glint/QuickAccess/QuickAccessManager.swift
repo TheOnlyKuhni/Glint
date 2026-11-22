@@ -516,8 +516,7 @@ final class QuickAccessManager {
 
     private static func share(_ item: CaptureItem, from panel: NSPanel) {
         guard let view = panel.contentView else { return }
-        let picker = NSSharingServicePicker(items: [item.fileURL])
-        picker.show(relativeTo: CGRect(x: view.bounds.maxX - 20, y: 4, width: 16, height: 16), of: view, preferredEdge: .maxX)
+        SharePicker.show(item.fileURL, relativeTo: CGRect(x: view.bounds.maxX - 20, y: 4, width: 16, height: 16), of: view, preferredEdge: .maxX)
     }
 
     /// ⌥ held at any point of the drag keeps the card (screenshots and recordings alike).

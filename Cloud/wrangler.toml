@@ -24,8 +24,9 @@ MONTHLY_READS_LIMIT = "9000000"
 UPLOADS_ENABLED = "true"
 # Secrets (`npx wrangler secret put <NAME>`), not kept in this file:
 #   IP_SALT       any long random string, mixed into stored IP hashes
-#   REPORT_EMAIL  where the Report link on share pages and the terms point (unset hides the Report link)
-#   NOTIFY_URL    where "Request More Space" pings go: an ntfy.sh topic URL (or a Discord webhook URL)
+#   REPORT_EMAIL  contact address in the terms
+#   NOTIFY_URL    where pings for reports and space requests go: an ntfy.sh topic URL (or a Discord webhook URL)
+#   ADMIN_TOKEN   authorizes /admin/takedown (the Take down buttons in report pings)
 
 [[r2_buckets]]
 binding = "FILES"
