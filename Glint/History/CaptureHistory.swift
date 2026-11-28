@@ -14,6 +14,9 @@ final class CaptureHistory {
     private var window: HistoryWindow?
     private var model: HistoryModel?
     private var previousApp: NSRunningApplication?
+    /// Glint's other windows (Settings, an editor) that were open behind other apps: activating Glint for the history
+    /// would bring them all to the front (and pull them over from other Spaces). They wait hidden until it closes.
+    private var parkedWindows: [NSWindow] = []
 
     func show() {
         if let window {
@@ -28,6 +31,10 @@ final class CaptureHistory {
         let window = HistoryWindow(screen: screen, model: model)
         model.actions = HistoryActions(owner: self)
         self.window = window
+        if !NSApp.isActive {
+            parkedWindows = NSApp.windows.filter { $0.isVisible && $0.level == .normal && !($0 is NSPanel) && !$0.isMiniaturized }
+            parkedWindows.forEach { $0.orderOut(nil) }
+        }
         // SwiftUI hover (which selects items) only works while Glint is active.
         NSApp.bringToFront()
         window.alphaValue = 0
@@ -43,6 +50,10 @@ final class CaptureHistory {
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.12; window.animator().alphaValue = 0 }, completionHandler: {
             window.orderOut(nil)
         })
+        // Back behind the other apps' windows, where they were before.
+        let parked = parkedWindows
+        parkedWindows = []
+        parked.forEach { $0.orderBack(nil) }
         if restoreFocus { previousApp?.activate() }
         previousApp = nil
     }
