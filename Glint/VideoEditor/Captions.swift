@@ -91,7 +91,7 @@ struct Caption: Hashable, Identifiable, Codable, Sendable {
 }
 
 enum CaptionMode: String, Codable, CaseIterable, Sendable {
-    /// Whole phrases, up to two lines (more formal).
+    /// Whole phrases, up to `CaptionStyle.maxLines` lines (more formal).
     case phrases
     /// A few words at a time, each appearing as it's spoken (social media).
     case words
@@ -164,7 +164,11 @@ struct CaptionStyle: Hashable, Codable, Sendable {
     var lineLength = 42
     /// Word by Word: the most words on screen at once.
     var wordsPerChunk = 3
+    /// The most lines on screen at once (1…3): a phrase longer than that shows in parts, one after the other.
+    var maxLines = 2
     var animation: CaptionAnimation = .none
+
+    static let lineChoices = 1...3
 
     static func preset(_ p: CaptionPreset) -> CaptionStyle {
         var s = CaptionStyle()
@@ -195,6 +199,22 @@ struct CaptionStyle: Hashable, Codable, Sendable {
         }
         return s
     }
+
+    /// Styles saved before a setting existed get its default (instead of failing to load and losing the rest).
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self), d = CaptionStyle()
+        preset = c.value(.preset, or: d.preset); mode = c.value(.mode, or: d.mode); font = c.value(.font, or: d.font)
+        size = c.value(.size, or: d.size); bold = c.value(.bold, or: d.bold); uppercase = c.value(.uppercase, or: d.uppercase)
+        textColor = c.value(.textColor, or: d.textColor); highlightColor = c.value(.highlightColor, or: d.highlightColor)
+        highlightWord = c.value(.highlightWord, or: d.highlightWord); box = c.value(.box, or: d.box)
+        boxColor = c.value(.boxColor, or: d.boxColor); boxOpacity = c.value(.boxOpacity, or: d.boxOpacity)
+        outline = c.value(.outline, or: d.outline); position = c.value(.position, or: d.position); offset = c.value(.offset, or: d.offset)
+        lineLength = c.value(.lineLength, or: d.lineLength); wordsPerChunk = c.value(.wordsPerChunk, or: d.wordsPerChunk)
+        maxLines = min(max(c.value(.maxLines, or: d.maxLines), Self.lineChoices.lowerBound), Self.lineChoices.upperBound)
+        animation = c.value(.animation, or: d.animation)
+    }
+
+    init() {}
 
     /// The default for new captions (Settings → Screen Recording → Captions).
     static var standard: CaptionStyle {
@@ -236,8 +256,8 @@ nonisolated struct CaptionTimeline: Sendable {
 
     private func phrase(at t: Double) -> CaptionFrame? {
         guard let words = current(at: t) else { return nil }
-        // Long captions: pages of up to two lines, each shown while its words are spoken.
-        let pages = Self.pages(words.map(\.text), lineLength: style.lineLength)
+        // Long captions: pages of up to `maxLines` lines, each shown while its words are spoken.
+        let pages = Self.pages(words.map(\.text), lineLength: style.lineLength, maxLines: style.maxLines)
         var page = pages.first ?? []
         for p in pages {
             guard let first = p.first else { continue }
@@ -248,7 +268,7 @@ nonisolated struct CaptionTimeline: Sendable {
         var length = 0
         for i in page {
             let word = words[i]
-            if length > 0, length + word.text.count + 1 > style.lineLength, lines.count < 2 { lines.append([]); length = 0 }
+            if length > 0, length + word.text.count + 1 > style.lineLength, lines.count < style.maxLines { lines.append([]); length = 0 }
             // Highlight: every word spoken so far.
             lines[lines.count - 1].append(.init(text: word.text, appear: words[page.first ?? i].start - Self.lead,
                                                 highlighted: style.highlightWord && spoken.map { i <= $0 } ?? false))
@@ -257,12 +277,12 @@ nonisolated struct CaptionTimeline: Sendable {
         return CaptionFrame(lines: lines, appear: words[page.first ?? 0].start - Self.lead)
     }
 
-    /// Indexes of the words on each page (up to two lines of `lineLength` characters).
-    static func pages(_ words: [String], lineLength: Int) -> [[Int]] {
+    /// Indexes of the words on each page (up to `maxLines` lines of `lineLength` characters).
+    static func pages(_ words: [String], lineLength: Int, maxLines: Int = 2) -> [[Int]] {
         var pages: [[Int]] = [], page: [Int] = [], lines = 1, length = 0
         for (i, w) in words.enumerated() {
             if length > 0, length + w.count + 1 > lineLength {
-                if lines == 2 { pages.append(page); page = []; lines = 1 } else { lines += 1 }
+                if lines >= max(maxLines, 1) { pages.append(page); page = []; lines = 1 } else { lines += 1 }
                 length = 0
             }
             page.append(i)
@@ -286,7 +306,7 @@ nonisolated struct CaptionTimeline: Sendable {
         // Only the words already said: the box grows with them.
         for i in chunk where words[i].start - Self.lead <= t {
             let w = words[i]
-            if length > 0, length + w.text.count + 1 > maxLine, lines.count < 2 { lines.append([]); length = 0 }
+            if length > 0, length + w.text.count + 1 > maxLine, lines.count < style.maxLines { lines.append([]); length = 0 }
             lines[lines.count - 1].append(.init(text: w.text, appear: w.start - Self.lead, highlighted: style.highlightWord && i == newest))
             length += w.text.count + (length > 0 ? 1 : 0)
         }
