@@ -150,6 +150,10 @@ enum Prefs {
     /// Whether the screenshot and video editors open as tabs of one window, and the New Tab shortcut ("code:modifiers"
     /// of `KeyCombo`, ⌘T by default; empty = none).
     static let editorTabs = Pref(key: "editor.tabs", defaultValue: EditorTabs.system)
+    /// Crop: the thirds grid in the frame (Off, While dragging, Always).
+    static let cropGrid = Pref(key: "crop.gridMode", defaultValue: CropOverlayView.Grid.always)
+    /// Crop › Trim to Content: how much of the plain border stays around the content, in pixels.
+    static let trimMargin = Pref(key: "crop.trimMargin", defaultValue: 8)
     static let editorNewTabShortcut = Pref(key: "editor.newTabShortcut", defaultValue: "17:1048576")
 
     // MARK: Cloud

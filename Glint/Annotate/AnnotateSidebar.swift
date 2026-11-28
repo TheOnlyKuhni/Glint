@@ -33,8 +33,8 @@ enum AnnotateMode: CaseIterable {
         case .annotate: "Annotate: color, size and style of the tool or the selected object"
         case .background: "Background (B): put the screenshot on a backdrop"
         case .add: "Add Image: a screenshot or an image file on top"
-        case .crop: "Crop (K): keep part of the screenshot, trim its border or straighten it"
-        case .resize: "Resize: change how many pixels the screenshot has, or add room around it"
+        case .crop: "Crop (K): keep part of the screenshot, trim its border, straighten it or add canvas around it"
+        case .resize: "Resize: make the whole screenshot bigger or smaller"
         }
     }
 }
@@ -795,9 +795,10 @@ private struct BigActionButton: View {
 // MARK: Crop
 
 /// Crop mode: which part of the screenshot to keep. Trim to Content first (one click), then the frame's shape (ratio or
-/// an exact platform size, snapping), its exact position and size, Straighten, the grid, and the fill where it reaches
-/// past the screenshot; at the bottom the size that's kept, over Cancel and Crop. Rotate and Flip live in the bottom bar
-/// (they work in every mode); changing the number of pixels is Resize mode's job. Explanations are tooltips.
+/// an exact size in pixels, snapping), its exact position and size, Straighten, Add Canvas (room around it), and the
+/// fill where the frame or the room reaches past the screenshot; at the bottom the result's size, over Cancel and Crop.
+/// Rotate and Flip live in the bottom bar (they work in every mode); changing the number of pixels is Resize mode's
+/// job. The grid and Trim to Content's margin are in Settings › Annotate. Explanations are tooltips.
 private struct CropPanel: View {
     @Bindable var state: CropState
     let doc: AnnotationDocument
@@ -821,7 +822,7 @@ private struct CropPanel: View {
                     .padding(.top, 4)
 
                     SidebarSection("Aspect ratio") {
-                        SidebarMenu(title: menuTitle, help: "The crop frame's shape (Freeform: any), or an exact size the result is scaled to") {
+                        SidebarMenu(title: menuTitle, help: "The crop frame's shape (Freeform: any), or an exact size in pixels") {
                             ForEach([CropState.Ratio.freeform, .original, .square]) { ratioItem($0) }
                             Divider()
                             ForEach(Self.landscape) { ratioItem($0) }
@@ -858,7 +859,7 @@ private struct CropPanel: View {
                             .transition(.opacity)
                         }
                         if let size = state.platform {
-                            InfoBox { Text("The kept area is scaled to exactly \(size.title) px.") }
+                            InfoBox { Text("The frame is exactly \(size.title) px of the screenshot. Nothing is scaled; to change the number of pixels, use Resize.") }
                                 .transition(.opacity)
                         }
                         Toggle(isOn: $state.snapToEdges) {
@@ -873,10 +874,10 @@ private struct CropPanel: View {
                         let r = state.rect, s = state.pixelScale
                         Grid(horizontalSpacing: 6, verticalSpacing: 6) {
                             GridRow {
-                                PixelField(label: "X", value: r.minX * s, help: "Left edge, in pixels from the screenshot's left (negative: room added)") {
+                                PixelField(label: "X", value: r.minX * s, allowsNegative: true, help: "Left edge, in pixels from the screenshot's left (negative: past its edge)") {
                                     actions.setCropFrame($0, nil, nil, nil)
                                 }
-                                PixelField(label: "Y", value: r.minY * s, help: "Top edge, in pixels from the screenshot's top (negative: room added)") {
+                                PixelField(label: "Y", value: r.minY * s, allowsNegative: true, help: "Top edge, in pixels from the screenshot's top (negative: past its edge)") {
                                     actions.setCropFrame(nil, $0, nil, nil)
                                 }
                             }
@@ -905,14 +906,13 @@ private struct CropPanel: View {
                             .help("Turn the screenshot by any angle to level it. It grows just enough that no empty corners show.")
                     }
 
-                    SidebarSection("Grid") {
-                        ChoiceButtons(titles: CropState.Grid.allCases.map(\.title), selected: CropState.Grid.allCases.firstIndex(of: state.grid) ?? 1,
-                                      helps: CropState.Grid.allCases.map(\.help)) { state.grid = CropState.Grid.allCases[$0] }
+                    SidebarSection("Add canvas", value: state.padding.isEmpty ? nil : "+\(Int(state.padding.left + state.padding.right)) × \(Int(state.padding.top + state.padding.bottom)) px") {
+                        AddCanvasFields(state: state)
                     }
 
-                    SidebarSection("Fill around the screenshot", value: state.fill.isCustom ? "Custom" : state.fill.title) {
+                    SidebarSection("Fill", value: state.fill.isCustom ? "Custom" : state.fill.title) {
                         FillPicker(fill: state.fill, imageFill: imageFill, set: actions.setCropFill, custom: actions.customCropFill)
-                            .help("Shows where the frame reaches past the screenshot")
+                            .help("What shows where the frame reaches past the screenshot, and in the canvas added around it")
                     }
                 }
                 .padding(EdgeInsets(top: 22, leading: 22, bottom: 16, trailing: 22))
@@ -920,15 +920,16 @@ private struct CropPanel: View {
             }
             .scrollIndicators(.never)
             // What's kept, in pixels (Resize changes the number of pixels afterwards), right over the button that keeps it.
-            SidebarFooter(result: "\(Int(state.outputPixels.width.rounded())) × \(Int(state.outputPixels.height.rounded())) px",
-                          resultTitle: state.platform != nil ? "Result" : "Kept area",
-                          resultHelp: state.platform != nil ? "The kept area, scaled to the exact size"
-                                                            : "The size of the part inside the frame. To make the whole image bigger or smaller, use Resize.",
+            SidebarFooter(result: "\(Int(state.croppedPixels.width.rounded())) × \(Int(state.croppedPixels.height.rounded())) px",
+                          resultTitle: "Result",
+                          resultHelp: state.padding.isEmpty ? "The size of the part inside the frame. To make the whole image bigger or smaller, use Resize."
+                                                            : "The part inside the frame with the canvas added around it",
                           cancelHelp: "Leave Crop without changes (Esc)", cancel: actions.cancelCrop,
                           applyTitle: "Crop", applyHelp: "Keep the part inside the frame (Return)", apply: actions.applyCrop)
         }
         .animation(.easeOut(duration: 0.15), value: state.ratio == .customRatio)
         .animation(.easeOut(duration: 0.15), value: state.platform)
+        .animation(.easeOut(duration: 0.15), value: state.padding.isEmpty)
     }
 
     private var menuTitle: String {
@@ -1001,15 +1002,18 @@ private struct PixelField: View {
     let value: CGFloat
     var unit = "px"
     var placeholder = ""
+    /// Frame X and Y may go past the screenshot's top left; sizes and room can't be negative (a "-" can't be typed).
+    var allowsNegative = false
     let help: String
     let commit: (CGFloat) -> Void
 
     var body: some View {
         HStack(spacing: 4) {
             Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(white: 0.55))
-            CropDraftField(current: placeholder.isEmpty ? CropNumber.text(value.rounded()) : "", placeholder: placeholder, width: 52) { text in
+            CropDraftField(current: placeholder.isEmpty ? CropNumber.text(value.rounded()) : "", placeholder: placeholder, width: 52,
+                           allowed: allowsNegative ? CropDraftField.signedNumber : CropDraftField.number) { text in
                 guard let v = CropNumber.parse(text.replacingOccurrences(of: "−", with: "-")) else { return }
-                commit(text.trimmingCharacters(in: .whitespaces).hasPrefix("-") || text.hasPrefix("−") ? -abs(v) : v)
+                commit(allowsNegative && (text.trimmingCharacters(in: .whitespaces).hasPrefix("-") || text.hasPrefix("−")) ? -abs(v) : v)
             }
             Text(unit).font(.system(size: 11)).foregroundStyle(Color(white: 0.45))
         }
@@ -1020,14 +1024,52 @@ private struct PixelField: View {
     }
 }
 
-/// Resize mode: how many pixels the whole screenshot has, and room around it. The current and the new size (and
-/// about how big the file gets) on top, then quick sizes, the exact size, Fit within, how pixels are made, and
-/// Canvas size; the canvas shows the result as it changes. Cancel or Resize at the bottom.
+/// Crop › Add canvas: room per side, laid out like the sides of a box (top over left · link · right over bottom),
+/// in pixels; nothing is scaled. Linked: one value for every side.
+private struct AddCanvasFields: View {
+    @Bindable var state: CropState
+
+    var body: some View {
+        let p = state.padding
+        VStack(spacing: 6) {
+            field("Top", p.top, \.top).frame(width: 112)
+            HStack(spacing: 4) {
+                field("Left", p.left, \.left)
+                Button { state.padLinked.toggle() } label: {
+                    Image(systemName: state.padLinked ? "link" : "xmark")
+                        .font(.system(size: state.padLinked ? 11 : 9, weight: .bold))
+                        .foregroundStyle(state.padLinked ? W.blue : Color(white: 0.45))
+                        .frame(width: 20, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(HoverButtonStyle(lift: 1.15))
+                .help(state.padLinked ? "The same room on every side (click to set each side on its own)" : "Each side on its own (click to use one value for all)")
+                field("Right", p.right, \.right)
+            }
+            field("Bottom", p.bottom, \.bottom).frame(width: 112)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func field(_ side: String, _ value: CGFloat, _ key: WritableKeyPath<CropState.Padding, CGFloat>) -> some View {
+        PixelField(label: String(side.prefix(1)), value: value, help: "Room added at the \(side.lowercased()) of the result, in pixels, filled with the Fill below") { v in
+            let v = min(max(v.rounded(), 0), 4000)
+            if state.padLinked { state.padding = CropState.Padding(top: v, left: v, bottom: v, right: v) } else { state.padding[keyPath: key] = v }
+        }
+    }
+}
+
+/// Resize mode: how many pixels the whole screenshot has. It only ever scales: nothing is cut off and no room is added
+/// (that's Crop, with its frame and Add Canvas). The current and the new size (and about how big the file gets) on top,
+/// then quick sizes with Custom (width and height), Fit within, and how pixels are made; the canvas shows the result as
+/// it changes. Cancel or Resize at the bottom.
 private struct ResizePanel: View {
     @Bindable var state: CropState
     let imageFill: (CropState.Fill) -> CGColor?
     let actions: AnnotateSidebarActions
     @State private var fitWidth = true
+    /// Custom picked (or a size no preset matches): the width and height fields show.
+    @State private var customPicked = false
 
     private static let fitWidths: [Int] = [640, 800, 1024, 1280, 1600, 1920]
     private static let fitHeights: [Int] = [480, 720, 900, 1080]
@@ -1048,14 +1090,14 @@ private struct ResizePanel: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    PanelTitle(title: "Resize", subtitle: "Make the whole screenshot bigger or smaller, or add room around it. To keep only part of it, use Crop.")
+                    PanelTitle(title: "Resize", subtitle: "Make the whole screenshot bigger or smaller. Nothing is cut off or added: to keep only part of it or add room around it, use Crop.")
 
                     SidebarSection("Size") {
                         HStack(spacing: 0) {
                             sizeSummary("Current", pixels(current), bytes: state.currentFileBytes, highlighted: false)
                             Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(white: 0.45))
                                 .frame(width: 26)
-                            sizeSummary("New", pixels(state.resizedPixels), bytes: state.newFileBytes, highlighted: true)
+                            sizeSummary("New", pixels(state.outputPixels), bytes: state.newFileBytes, highlighted: true)
                         }
                         .padding(.vertical, 10)
                         .padding(.horizontal, 12)
@@ -1063,40 +1105,44 @@ private struct ResizePanel: View {
                         .help("The file sizes are estimates for the export format in Settings, without a background")
                         HStack(spacing: 6) {
                             ForEach(presets, id: \.title) { p in
-                                let on = abs(state.outputScaleX - p.factor) < 0.0005 && abs(state.outputScaleY - p.factor) < 0.0005
-                                TileButton(selected: on, height: 30, help: p.help) { state.setScale(p.factor) } label: {
+                                TileButton(selected: !showsCustom && isPreset(p.factor), height: 30, help: p.help) {
+                                    customPicked = false
+                                    state.setScale(p.factor)
+                                } label: {
                                     Text(p.title).font(.system(size: 12.5, weight: .medium)).monospacedDigit()
                                 }
                             }
                         }
-                    }
-
-                    SidebarSection("New size") {
-                        ChoiceButtons(titles: ["Pixels", "Percent"], selected: state.outputInPercent ? 1 : 0,
-                                      helps: ["Type the size in pixels", "Type the size in percent, e.g. 50% turns a Retina screenshot into standard size"]) {
-                            state.outputInPercent = $0 == 1
+                        TileButton(selected: showsCustom, height: 30, help: "Type the width and height, in pixels or percent") {
+                            customPicked = true
+                        } label: {
+                            Label("Custom Size", systemImage: "character.cursor.ibeam").font(.system(size: 12.5, weight: .medium))
                         }
-                        HStack(spacing: 4) {
-                            sizeField(width: true)
-                            // Linked while the proportions are kept (a click switches it, like the switch below).
-                            Button { state.lockOutputRatio.toggle() } label: {
-                                Image(systemName: state.lockOutputRatio ? "link" : "xmark")
-                                    .font(.system(size: state.lockOutputRatio ? 11 : 9, weight: .bold))
-                                    .foregroundStyle(state.lockOutputRatio ? W.blue : Color(white: 0.45))
-                                    .frame(width: 20, height: 30)
-                                    .contentShape(Rectangle())
+                        if showsCustom {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ChoiceButtons(titles: ["Pixels", "Percent"], selected: state.outputInPercent ? 1 : 0,
+                                              helps: ["Type the size in pixels", "Type the size in percent, e.g. 50% turns a Retina screenshot into standard size"]) {
+                                    state.outputInPercent = $0 == 1
+                                }
+                                HStack(spacing: 4) {
+                                    sizeField(width: true)
+                                    // Linked: width and height change together, so the screenshot keeps its shape.
+                                    Button { state.lockOutputRatio.toggle() } label: {
+                                        Image(systemName: state.lockOutputRatio ? "link" : "xmark")
+                                            .font(.system(size: state.lockOutputRatio ? 11 : 9, weight: .bold))
+                                            .foregroundStyle(state.lockOutputRatio ? W.blue : Color(white: 0.45))
+                                            .frame(width: 20, height: 30)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(HoverButtonStyle(lift: 1.15))
+                                    .help(state.lockOutputRatio ? "Width and height change together (click to change them on their own, which stretches or squashes it)"
+                                                                : "Width and height change on their own (click to keep the proportions)")
+                                    sizeField(width: false)
+                                }
                             }
-                            .buttonStyle(HoverButtonStyle(lift: 1.15))
-                            .help(state.lockOutputRatio ? "Width and height change together (click to change them on their own)"
-                                                        : "Width and height change on their own (click to keep the proportions)")
-                            sizeField(width: false)
+                            .padding(.top, 2)
+                            .transition(.opacity)
                         }
-                        Toggle(isOn: $state.lockOutputRatio) {
-                            Text("Keep proportions").font(.system(size: 13.5)).foregroundStyle(.white)
-                        }
-                        .toggleStyle(BlueSwitch())
-                        .padding(.top, 2)
-                        .help("On: width and height change together, so the screenshot only gets bigger or smaller. Off: they change on their own, which stretches or squashes it.")
                     }
 
                     SidebarSection("Fit within") {
@@ -1127,19 +1173,10 @@ private struct ResizePanel: View {
                                       helps: CropState.Resampling.allCases.map(\.help)) { state.resampling = CropState.Resampling.allCases[$0] }
                     }
 
-                    SidebarSection("Canvas size", value: state.padding.isEmpty ? nil : "+\(Int(state.padding.left + state.padding.right)) × \(Int(state.padding.top + state.padding.bottom)) px") {
-                        canvasFields
-                        if !state.padding.isEmpty {
-                            FillPicker(fill: state.fill, imageFill: imageFill, set: actions.setCropFill, custom: actions.customCropFill)
-                                .help("What fills the added room")
-                                .padding(.top, 2)
-                                .transition(.opacity)
-                        }
-                    }
                 }
                 .padding(EdgeInsets(top: 22, leading: 22, bottom: 16, trailing: 22))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .animation(.easeOut(duration: 0.15), value: state.padding.isEmpty)
+                .animation(.easeOut(duration: 0.15), value: showsCustom)
             }
             .scrollIndicators(.never)
             SidebarFooter(result: nil, resultTitle: "", resultHelp: "",
@@ -1148,35 +1185,13 @@ private struct ResizePanel: View {
         }
     }
 
-    /// Room per side, laid out like the sides of a box: top over left · link · right over bottom. Linked: one value
-    /// for every side.
-    private var canvasFields: some View {
-        let p = state.padding
-        return VStack(spacing: 6) {
-            padField("Top", p.top, \.top).frame(width: 112)
-            HStack(spacing: 4) {
-                padField("Left", p.left, \.left)
-                Button { state.padLinked.toggle() } label: {
-                    Image(systemName: state.padLinked ? "link" : "xmark")
-                        .font(.system(size: state.padLinked ? 11 : 9, weight: .bold))
-                        .foregroundStyle(state.padLinked ? W.blue : Color(white: 0.45))
-                        .frame(width: 20, height: 30)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(HoverButtonStyle(lift: 1.15))
-                .help(state.padLinked ? "The same room on every side (click to set each side on its own)" : "Each side on its own (click to use one value for all)")
-                padField("Right", p.right, \.right)
-            }
-            padField("Bottom", p.bottom, \.bottom).frame(width: 112)
-        }
-        .frame(maxWidth: .infinity)
+    private func isPreset(_ factor: CGFloat) -> Bool {
+        abs(state.outputScaleX - factor) < 0.0005 && abs(state.outputScaleY - factor) < 0.0005
     }
 
-    private func padField(_ side: String, _ value: CGFloat, _ key: WritableKeyPath<CropState.Padding, CGFloat>) -> some View {
-        PixelField(label: String(side.prefix(1)), value: value, help: "Room added at the \(side.lowercased()), in pixels (the image isn't scaled)") { v in
-            let v = min(max(v.rounded(), 0), 4000)
-            if state.padLinked { state.padding = CropState.Padding(top: v, left: v, bottom: v, right: v) } else { state.padding[keyPath: key] = v }
-        }
+    /// The fields show for Custom, and for a size no preset gives (typed, Fit within), so it's clear where it came from.
+    private var showsCustom: Bool {
+        customPicked || (!presets.contains { isPreset($0.factor) } && !(state.outputScaleX == 1 && state.outputScaleY == 1))
     }
 
     private func sizeSummary(_ title: String, _ value: String, bytes: Int?, highlighted: Bool) -> some View {
@@ -1196,7 +1211,7 @@ private struct ResizePanel: View {
         let value = state.outputInPercent ? ((width ? state.outputScaleX : state.outputScaleY) * 100).rounded() : (width ? px.width : px.height)
         return HStack(spacing: 4) {
             Text(width ? "W" : "H").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(white: 0.55))
-            CropDraftField(current: CropNumber.text(value), width: 48) { text in
+            CropDraftField(current: CropNumber.text(value), width: 48, allowed: CropDraftField.number) { text in
                 guard let v = CropNumber.parse(text), v > 0 else { return }
                 state.setOutput(v, width: width)
             }

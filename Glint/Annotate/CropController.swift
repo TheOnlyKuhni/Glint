@@ -125,32 +125,16 @@ final class CropState {
     /// The custom ratio last typed: Custom brings it back after another ratio was picked.
     var lastCustomRatio: CGSize?
     var fill: Fill = .auto
-    /// An exact output size (Exact size in the ratio menu): the frame keeps its shape, the result is scaled to it.
+    /// An exact size (Exact Size in the ratio menu): the frame is that many pixels of the screenshot as it is now,
+    /// nothing is scaled. Dragging the frame to another size keeps its shape (as a custom ratio) and lets this go.
     var platform: PlatformSize?
     /// Straighten, in degrees (positive turns clockwise). The screenshot turns around its middle and grows just
     /// enough to cover its own frame again, so no empty corners show.
     var straighten: Double = 0
     static let straightenRange = -45.0...45.0
-    /// The frame is being dragged (the grid's "While dragging").
+    /// The frame or a handle is being dragged (the grid's "While dragging"); set by the overlay only while the
+    /// mouse button is down and something moved.
     var isDragging = false
-
-    /// The thirds grid in the crop frame (remembered).
-    enum Grid: String, CaseIterable {
-        case off, dragging, always
-        var title: String { self == .off ? "Off" : self == .dragging ? "Dragging" : "Always" }
-        var help: String {
-            switch self {
-            case .off: "No grid in the frame"
-            case .dragging: "The thirds grid shows while you drag the frame or its handles"
-            case .always: "The thirds grid always shows in the frame"
-            }
-        }
-        static var saved: Grid {
-            get { Grid(rawValue: UserDefaults.standard.string(forKey: "crop.grid") ?? "") ?? .dragging }
-            set { UserDefaults.standard.set(newValue.rawValue, forKey: "crop.grid") }
-        }
-    }
-    var grid: Grid = Grid.saved { didSet { Grid.saved = grid } }
 
     // Resize mode.
     /// How pixels are made when the size changes.
@@ -163,10 +147,12 @@ final class CropState {
         }
     }
     var resampling: Resampling = .smooth
-    /// Canvas size: room added around the image (output pixels), without scaling it; filled with `fill`.
+    /// Add Canvas (Crop): room added around the kept area (pixels), nothing scaled; filled with `fill`.
     var padding = Padding()
-    /// Canvas size: one value for every side.
+    /// Add Canvas: one value for every side.
     var padLinked = true
+    /// Rotate and Flip done while cropping (each one an undo step of the document, taken back by Cancel).
+    var imageEdits = 0
     /// Resize: about how big the file is now and would be (the export format), nil while it's worked out.
     var currentFileBytes: Int?
     var newFileBytes: Int?
@@ -193,6 +179,85 @@ final class CropState {
     init(imageSize: CGSize) {
         self.imageSize = imageSize
         rect = CGRect(origin: .zero, size: imageSize)
+        settled = Snapshot(rect: CGRect(origin: .zero, size: imageSize), ratio: .freeform, typedRatio: nil, lastCustomRatio: nil, platform: nil, straighten: 0,
+                           padding: Padding(), padLinked: true, outputScaleX: 1, outputScaleY: 1, lockOutputRatio: true,
+                           outputInPercent: false, resampling: .smooth, fill: .auto, imageSize: imageSize, imageEdits: 0)
+    }
+
+    // MARK: Steps (⌘Z and ⇧⌘Z while cropping or resizing)
+
+    /// Everything Crop and Resize can change. Nothing reaches the screenshot until Crop or Resize is clicked; until
+    /// then ⌘Z steps back through these.
+    struct Snapshot: Equatable {
+        var rect: CGRect, ratio: Ratio, typedRatio: CGSize?, lastCustomRatio: CGSize?, platform: PlatformSize?
+        var straighten: Double, padding: Padding, padLinked: Bool
+        var outputScaleX: CGFloat, outputScaleY: CGFloat, lockOutputRatio: Bool, outputInPercent: Bool
+        var resampling: Resampling, fill: Fill, imageSize: CGSize, imageEdits: Int
+    }
+
+    var snapshot: Snapshot {
+        get {
+            Snapshot(rect: rect, ratio: ratio, typedRatio: typedRatio, lastCustomRatio: lastCustomRatio, platform: platform,
+                     straighten: straighten, padding: padding, padLinked: padLinked, outputScaleX: outputScaleX,
+                     outputScaleY: outputScaleY, lockOutputRatio: lockOutputRatio, outputInPercent: outputInPercent,
+                     resampling: resampling, fill: fill, imageSize: imageSize, imageEdits: imageEdits)
+        }
+        set {
+            rect = newValue.rect; ratio = newValue.ratio; typedRatio = newValue.typedRatio; lastCustomRatio = newValue.lastCustomRatio
+            platform = newValue.platform; straighten = newValue.straighten; padding = newValue.padding; padLinked = newValue.padLinked
+            outputScaleX = newValue.outputScaleX; outputScaleY = newValue.outputScaleY; lockOutputRatio = newValue.lockOutputRatio
+            outputInPercent = newValue.outputInPercent; resampling = newValue.resampling; fill = newValue.fill
+            imageSize = newValue.imageSize; imageEdits = newValue.imageEdits
+        }
+    }
+
+    /// The state the last step ended in, and the steps before and after it.
+    @ObservationIgnored private var settled: Snapshot
+    @ObservationIgnored private var undoSteps: [Snapshot] = []
+    @ObservationIgnored private var redoSteps: [Snapshot] = []
+
+    var canUndo: Bool { !undoSteps.isEmpty || snapshot != settled }
+    var canRedo: Bool { !redoSteps.isEmpty && snapshot == settled }
+
+    /// Where the steps start (after the mode has set itself up).
+    func startSteps() {
+        settled = snapshot
+        undoSteps = []
+        redoSteps = []
+    }
+
+    /// What changed since the last step becomes one (a drag, a typed value, a preset, the slider coming to rest).
+    func settle() {
+        let now = snapshot
+        guard now != settled else { return }
+        undoSteps.append(settled)
+        redoSteps = []
+        settled = now
+    }
+
+    /// Back one step; nil when there's none.
+    func undo() -> Snapshot? {
+        settle()
+        guard let previous = undoSteps.popLast() else { return nil }
+        redoSteps.append(settled)
+        snapshot = previous
+        settled = previous
+        return previous
+    }
+
+    func redo() -> Snapshot? {
+        guard snapshot == settled, let next = redoSteps.popLast() else { return nil }
+        undoSteps.append(settled)
+        snapshot = next
+        settled = next
+        return next
+    }
+
+    /// The frame plus Add Canvas: the whole result, in screenshot points.
+    var canvasRect: CGRect {
+        let s = pixelScale
+        return CGRect(x: rect.minX - padding.left / s, y: rect.minY - padding.top / s,
+                      width: rect.width + (padding.left + padding.right) / s, height: rect.height + (padding.top + padding.bottom) / s)
     }
 
     /// Width / height the frame keeps, nil = freeform.
@@ -278,8 +343,10 @@ final class CropState {
     }
 
     /// Trim to Content: the part of `image` (pixels) inside its plain border (a margin of one color, or transparent),
-    /// in points; nil when there is no such border. Each side is trimmed on its own, against the color of its corner.
-    static func contentRect(of image: CGImage, scale: CGFloat) -> CGRect? {
+    /// plus `margin` pixels of that border (as far as there is one), in points; nil when there is no such border.
+    /// Each side is trimmed against the color of its corner. Trimming one side can reveal another's border (a strip
+    /// of another color along the right edge kept the top from being plain), so it goes round until nothing changes.
+    static func contentRect(of image: CGImage, scale: CGFloat, margin: Int = 0, tolerance: Int = 14) -> CGRect? {
         let w = image.width, h = image.height
         guard w > 2, h > 2, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                                space: CGColorSpaceCreateDeviceRGB(),
@@ -294,7 +361,7 @@ final class CropState {
         }
         func same(_ a: (Int, Int, Int, Int), _ b: (Int, Int, Int, Int)) -> Bool {
             if a.3 < 8 && b.3 < 8 { return true }  // both transparent
-            let t = 14
+            let t = tolerance
             return abs(a.0 - b.0) <= t && abs(a.1 - b.1) <= t && abs(a.2 - b.2) <= t && abs(a.3 - b.3) <= t
         }
         func rowPlain(_ y: Int, _ ref: (Int, Int, Int, Int), _ x0: Int, _ x1: Int) -> Bool {
@@ -307,14 +374,26 @@ final class CropState {
             while y < y1 { if !same(color(x, y), ref) { return false }; y += 1 }
             return true
         }
+        // Later rounds only trim the screenshot's own border colors (its corners), so a solid block of content
+        // (a button, a dark panel) is never taken for a border.
+        let corners = [color(0, 0), color(w - 1, 0), color(0, h - 1), color(w - 1, h - 1)]
+        func border(_ ref: (Int, Int, Int, Int), _ round: Int) -> Bool { round == 0 || corners.contains { same($0, ref) } }
         var top = 0, bottom = h, left = 0, right = w
-        let topRef = color(0, 0), bottomRef = color(0, h - 1)
-        while top < bottom - 1, rowPlain(top, topRef, 0, w) { top += 1 }
-        while bottom - 1 > top, rowPlain(bottom - 1, bottomRef, 0, w) { bottom -= 1 }
-        let leftRef = color(0, top), rightRef = color(w - 1, top)
-        while left < right - 1, columnPlain(left, leftRef, top, bottom) { left += 1 }
-        while right - 1 > left, columnPlain(right - 1, rightRef, top, bottom) { right -= 1 }
+        for round in 0..<32 {
+            let before = (top, bottom, left, right)
+            let topRef = color(left, top), bottomRef = color(left, bottom - 1)
+            if border(topRef, round) { while top < bottom - 1, rowPlain(top, topRef, left, right) { top += 1 } }
+            if border(bottomRef, round) { while bottom - 1 > top, rowPlain(bottom - 1, bottomRef, left, right) { bottom -= 1 } }
+            let leftRef = color(left, top), rightRef = color(right - 1, top)
+            if border(leftRef, round) { while left < right - 1, columnPlain(left, leftRef, top, bottom) { left += 1 } }
+            if border(rightRef, round) { while right - 1 > left, columnPlain(right - 1, rightRef, top, bottom) { right -= 1 } }
+            if before == (top, bottom, left, right) || right - left < 4 || bottom - top < 4 { break }
+        }
         guard top > 0 || left > 0 || bottom < h || right < w, right - left >= 4, bottom - top >= 4 else { return nil }
+        // Some of the border stays around the content (never past the screenshot).
+        top = max(top - margin, 0); left = max(left - margin, 0)
+        bottom = min(bottom + margin, h); right = min(right + margin, w)
+        guard top > 0 || left > 0 || bottom < h || right < w else { return nil }
         return CGRect(x: CGFloat(left) / scale, y: CGFloat(top) / scale, width: CGFloat(right - left) / scale, height: CGFloat(bottom - top) / scale)
     }
 
@@ -323,7 +402,6 @@ final class CropState {
 
     /// Final size in pixels (Image size).
     var outputPixels: CGSize {
-        if let p = platform { return CGSize(width: p.width, height: p.height) }
         let w = rect.width * pixelScale * outputScaleX, h = rect.height * pixelScale * outputScaleY
         // Past the limit both sides shrink alike, so the shape stays (each side capped on its own squashed it).
         let down = min(1, Self.maxPixels / max(w, 1), Self.maxPixels / max(h, 1))
@@ -378,11 +456,27 @@ final class CropState {
         fitRatio(keepWidth: !width)
     }
 
-    /// Picks an exact size: the frame takes its shape around its middle; the result is scaled to exactly that size.
+    /// Picks an exact size: the frame becomes exactly that many pixels of the screenshot, around the frame's middle
+    /// (moved back onto the screenshot where it fits). Nothing is scaled; a screenshot smaller than that gets fill.
     func apply(_ size: PlatformSize) {
         platform = size
-        typedRatio = nil
-        fitRatio(keepWidth: nil)
+        ratio = .customRatio
+        typedRatio = CGSize(width: size.width, height: size.height)
+        let w = CGFloat(size.width) / pixelScale, h = CGFloat(size.height) / pixelScale
+        var r = CGRect(x: rect.midX - w / 2, y: rect.midY - h / 2, width: w, height: h)
+        func settle(_ v: CGFloat, _ length: CGFloat, _ room: CGFloat) -> CGFloat {
+            length <= room ? min(max(v, 0), room - length) : (room - length) / 2
+        }
+        r.origin.x = settle(r.minX, w, imageSize.width)
+        r.origin.y = settle(r.minY, h, imageSize.height)
+        rect = r
+        clamp()
+    }
+
+    /// The frame is the exact size picked (to the pixel).
+    private var matchesPlatform: Bool {
+        guard let p = platform else { return false }
+        return Int((rect.width * pixelScale).rounded()) == p.width && Int((rect.height * pixelScale).rounded()) == p.height
     }
 
     /// Typed in the frame fields (pixels): the frame's position or size. With a fixed shape the other side follows.
@@ -417,27 +511,24 @@ final class CropState {
         setScale(min(1, limit / side))
     }
 
-    /// Resize: the result's size, with the room added around it.
-    var resizedPixels: CGSize {
+    /// Crop: the result's size, the room from Add Canvas included.
+    var croppedPixels: CGSize {
         let o = outputPixels
         return CGSize(width: o.width + padding.left + padding.right, height: o.height + padding.top + padding.bottom)
     }
 
     /// Resize: nothing would change.
     var resizeIsIdentity: Bool {
-        padding.isEmpty && outputPixels == CGSize(width: (rect.width * pixelScale).rounded(), height: (rect.height * pixelScale).rounded())
+        outputPixels == CGSize(width: (rect.width * pixelScale).rounded(), height: (rect.height * pixelScale).rounded())
     }
 
-    /// Resize: the whole image at the new size (smooth or sharp), then the room around it, filled.
+    /// Resize: the whole image at the new size (smooth or sharp). Resize never adds room; that's Crop's Add Canvas.
     func renderResized(_ image: CGImage) -> CGImage? {
-        let out = outputPixels, total = resizedPixels
-        let w = Int(total.width), h = Int(total.height)
-        guard w > 0, h > 0, total.width <= Self.maxPixels, total.height <= Self.maxPixels,
-              let ctx = ImageProcessing.context(width: w, height: h, colorSpace: image.colorSpace) else { return nil }
+        let out = outputPixels
+        let w = Int(out.width), h = Int(out.height)
+        guard w > 0, h > 0, let ctx = ImageProcessing.context(width: w, height: h, colorSpace: image.colorSpace) else { return nil }
         ctx.interpolationQuality = resampling == .sharp ? .none : .high
-        if !padding.isEmpty, let color = fillColor(for: image) { ctx.setFillColor(color); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h)) }
-        // Bottom-up: the bottom padding is the image's y.
-        ctx.draw(image, in: CGRect(x: padding.left, y: padding.bottom, width: out.width, height: out.height))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         return ctx.makeImage()
     }
 
@@ -469,6 +560,15 @@ final class CropState {
 
     func clamp() {
         rect = rect.standardized
+        defer {
+            // Whole pixels: on a Retina screenshot a point is two of them, so every pixel can be reached (and the lens
+            // shows the frame on a pixel's edge, not in its middle).
+            let s = pixelScale
+            let minX = (rect.minX * s).rounded() / s, minY = (rect.minY * s).rounded() / s
+            let maxX = (rect.maxX * s).rounded() / s, maxY = (rect.maxY * s).rounded() / s
+            rect = CGRect(x: minX, y: minY, width: max(maxX - minX, 1 / s), height: max(maxY - minY, 1 / s))
+            if platform != nil, !matchesPlatform { platform = nil }
+        }
         if ratioValue != nil {
             // Keep the ratio: shrink (or grow to the minimum) both sides by the same factor.
             let down = min(1, maxCrop / rect.width, maxCrop / rect.height)
@@ -480,14 +580,19 @@ final class CropState {
         rect.size.height = min(max(rect.height, 8), maxCrop)
     }
 
-    /// Renders the crop of `image` (pixels) at the Image size; whatever the frame covers past the screenshot is
-    /// the fill.
+    /// Renders the crop of `image` (pixels), with Add Canvas's room around it; whatever the frame covers past the
+    /// screenshot, and the added room, is the fill.
     func render(_ image: CGImage, scale: CGFloat) -> CGImage? {
-        let out = outputPixels
+        let out = outputPixels, total = croppedPixels
         let w = Int(out.width), h = Int(out.height)
-        guard let ctx = ImageProcessing.context(width: w, height: h, colorSpace: image.colorSpace) else { return nil }
+        guard total.width <= Self.maxPixels, total.height <= Self.maxPixels,
+              let ctx = ImageProcessing.context(width: Int(total.width), height: Int(total.height), colorSpace: image.colorSpace) else { return nil }
         ctx.interpolationQuality = .high
-        if let color = fillColor(for: image) { ctx.setFillColor(color); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h)) }
+        if let color = fillColor(for: image) { ctx.setFillColor(color); ctx.fill(CGRect(origin: .zero, size: total)) }
+        // The kept area sits inside the room (bottom-up: the bottom padding is its y), and nothing of the screenshot
+        // shows in the room.
+        ctx.translateBy(x: padding.left, y: padding.bottom)
+        ctx.clip(to: CGRect(x: 0, y: 0, width: w, height: h))
         // Crop points → output pixels. CGContext is bottom-up; the crop rect is top-down.
         let sx = CGFloat(w) / rect.width, sy = CGFloat(h) / rect.height
         let drawn = CGRect(x: -rect.minX * sx, y: CGFloat(h) - (imageSize.height - rect.minY) * sy,
@@ -520,7 +625,7 @@ final class CropBackdropView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     private func observe() {
-        withObservationTracking { _ = state.rect } onChange: { [weak self] in
+        withObservationTracking { _ = state.rect; _ = state.padding } onChange: { [weak self] in
             DispatchQueue.main.async { self?.needsDisplay = true; self?.observe() }
         }
     }
@@ -536,7 +641,7 @@ final class CropBackdropView: NSView {
         }
         let dim = CGMutablePath()
         dim.addRect(bounds)
-        dim.addRect(convert(state.rect, from: canvas))
+        dim.addRect(convert(state.canvasRect, from: canvas))
         ctx.addPath(dim)
         ctx.setFillColor(Self.dim)
         ctx.fillPath(using: .evenOdd)
@@ -555,6 +660,15 @@ final class CropOverlayView: NSView {
     var onHandleDragEnd: (() -> Void)?
     private enum Drag { case none, move(start: CGPoint, original: CGRect), edge(Set<Character>) }
     private var drag: Drag = .none
+    /// What fills Add Canvas's room (nil = transparent: the checkerboard).
+    var fill: CGColor? { didSet { needsDisplay = true } }
+
+    /// The thirds grid in the crop frame: Settings › Annotate › Crop.
+    enum Grid: String, CaseIterable, Identifiable {
+        case off, dragging, always
+        var id: String { rawValue }
+        var title: String { self == .off ? "Off" : self == .dragging ? "While dragging" : "Always" }
+    }
 
     init(state: CropState) {
         self.state = state
@@ -571,56 +685,90 @@ final class CropOverlayView: NSView {
     }
 
     private func observe() {
-        withObservationTracking { _ = state.rect; _ = state.grid; _ = state.isDragging; _ = state.straighten } onChange: { [weak self] in
+        withObservationTracking { _ = state.rect; _ = state.isDragging; _ = state.straighten; _ = state.padding } onChange: { [weak self] in
             DispatchQueue.main.async { self?.needsDisplay = true; self?.window?.invalidateCursorRects(for: self!); self?.observe() }
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let m = magnification(), r = state.rect
-        // Outside the screenshot the backdrop dims; here only the screenshot's part outside the frame.
+        let m = magnification(), r = state.rect, canvasRect = state.canvasRect
+        // Outside the screenshot the backdrop dims; here only the screenshot's part outside the result.
         ctx.saveGState()
         ctx.clip(to: CGRect(origin: .zero, size: state.imageSize))
         let dim = CGMutablePath()
         dim.addRect(bounds)
-        dim.addRect(r)
+        dim.addRect(canvasRect)
         ctx.addPath(dim)
         ctx.setFillColor(CropBackdropView.dim)
         ctx.fillPath(using: .evenOdd)
         ctx.restoreGState()
 
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.85).cgColor)
-        ctx.setLineWidth(1 / m)
-        ctx.stroke(r)
-        // The grid: thirds (Always, or While dragging); while straightened a finer one to line things up against.
-        let straightening = state.straighten != 0 && state.grid != .off
-        if straightening || state.grid == .always || (state.grid == .dragging && state.isDragging) {
-            let n = straightening ? 9 : 3
-            ctx.setStrokeColor(NSColor.white.withAlphaComponent(straightening ? 0.3 : 0.45).cgColor)
-            for i in 1..<n {
-                let x = r.minX + r.width * CGFloat(i) / CGFloat(n), y = r.minY + r.height * CGFloat(i) / CGFloat(n)
-                ctx.move(to: CGPoint(x: x, y: r.minY)); ctx.addLine(to: CGPoint(x: x, y: r.maxY))
-                ctx.move(to: CGPoint(x: r.minX, y: y)); ctx.addLine(to: CGPoint(x: r.maxX, y: y))
+        // Add Canvas: the room around the frame shows what fills it, over the screenshot too, with a fine outline.
+        if canvasRect != r {
+            ctx.saveGState()
+            let ring = CGMutablePath()
+            ring.addRect(canvasRect)
+            ring.addRect(r)
+            ctx.addPath(ring)
+            ctx.clip(using: .evenOdd)
+            if let fill {
+                ctx.setFillColor(fill)
+                ctx.fill(canvasRect)
+            } else {
+                Glint.BackgroundStyle.drawChecker(in: canvasRect, cell: 10 / m, ctx: ctx)
             }
-            ctx.strokePath()
+            ctx.restoreGState()
+            Self.strokeOnAnything(ctx, width: 1 / m, alpha: 0.6) { $0.addRect(canvasRect) }
         }
 
-        // Corner brackets and edge bars.
-        ctx.setStrokeColor(NSColor.white.cgColor)
-        ctx.setLineWidth(4 / m)
-        ctx.setLineCap(.square)
-        let L = 18 / m, o = 2 / m
-        for (cx, cy, sx, sy) in [(r.minX, r.minY, 1.0, 1.0), (r.maxX, r.minY, -1.0, 1.0), (r.minX, r.maxY, 1.0, -1.0), (r.maxX, r.maxY, -1.0, -1.0)] {
-            ctx.move(to: CGPoint(x: cx - o * sx, y: cy + L * sy)); ctx.addLine(to: CGPoint(x: cx - o * sx, y: cy - o * sy))
-            ctx.addLine(to: CGPoint(x: cx + L * sx, y: cy - o * sy))
+        // Lines in two tones (white over a soft dark edge), so they show on white and on black screenshots alike.
+        Self.strokeOnAnything(ctx, width: 1 / m, alpha: 0.9) { $0.addRect(r) }
+        // The grid: thirds (Always, or While dragging); while straightened a finer one to line things up against.
+        let grid = Defaults[Prefs.cropGrid]
+        let dragging = state.isDragging && NSEvent.pressedMouseButtons & 1 != 0
+        let straightening = state.straighten != 0 && grid != .off
+        if straightening || grid == .always || (grid == .dragging && dragging) {
+            let n = straightening ? 9 : 3
+            Self.strokeOnAnything(ctx, width: 1 / m, alpha: straightening ? 0.45 : 0.6) { ctx in
+                for i in 1..<n {
+                    let x = r.minX + r.width * CGFloat(i) / CGFloat(n), y = r.minY + r.height * CGFloat(i) / CGFloat(n)
+                    ctx.move(to: CGPoint(x: x, y: r.minY)); ctx.addLine(to: CGPoint(x: x, y: r.maxY))
+                    ctx.move(to: CGPoint(x: r.minX, y: y)); ctx.addLine(to: CGPoint(x: r.maxX, y: y))
+                }
+            }
         }
-        let B = 10 / m
-        ctx.move(to: CGPoint(x: r.midX - B, y: r.minY - o)); ctx.addLine(to: CGPoint(x: r.midX + B, y: r.minY - o))
-        ctx.move(to: CGPoint(x: r.midX - B, y: r.maxY + o)); ctx.addLine(to: CGPoint(x: r.midX + B, y: r.maxY + o))
-        ctx.move(to: CGPoint(x: r.minX - o, y: r.midY - B)); ctx.addLine(to: CGPoint(x: r.minX - o, y: r.midY + B))
-        ctx.move(to: CGPoint(x: r.maxX + o, y: r.midY - B)); ctx.addLine(to: CGPoint(x: r.maxX + o, y: r.midY + B))
+
+        // Corner brackets and edge bars, also with a dark edge.
+        let L = 18 / m, o = 2 / m, B = 10 / m
+        func handles(_ ctx: CGContext) {
+            for (cx, cy, sx, sy) in [(r.minX, r.minY, 1.0, 1.0), (r.maxX, r.minY, -1.0, 1.0), (r.minX, r.maxY, 1.0, -1.0), (r.maxX, r.maxY, -1.0, -1.0)] {
+                ctx.move(to: CGPoint(x: cx - o * sx, y: cy + L * sy)); ctx.addLine(to: CGPoint(x: cx - o * sx, y: cy - o * sy))
+                ctx.addLine(to: CGPoint(x: cx + L * sx, y: cy - o * sy))
+            }
+            ctx.move(to: CGPoint(x: r.midX - B, y: r.minY - o)); ctx.addLine(to: CGPoint(x: r.midX + B, y: r.minY - o))
+            ctx.move(to: CGPoint(x: r.midX - B, y: r.maxY + o)); ctx.addLine(to: CGPoint(x: r.midX + B, y: r.maxY + o))
+            ctx.move(to: CGPoint(x: r.minX - o, y: r.midY - B)); ctx.addLine(to: CGPoint(x: r.minX - o, y: r.midY + B))
+            ctx.move(to: CGPoint(x: r.maxX + o, y: r.midY - B)); ctx.addLine(to: CGPoint(x: r.maxX + o, y: r.midY + B))
+        }
+        ctx.setLineCap(.square)
+        Self.strokeOnAnything(ctx, width: 4 / m, alpha: 1, edge: 1.5 / m, build: handles)
+    }
+
+    /// Strokes the path `build` adds twice: a dark line a little wider underneath, then the white one, so it reads on
+    /// light and dark pixels alike (a white grid vanished on white screenshots).
+    private static func strokeOnAnything(_ ctx: CGContext, width: CGFloat, alpha: CGFloat, edge: CGFloat? = nil,
+                                         build: (CGContext) -> Void) {
+        ctx.saveGState()
+        build(ctx)
+        ctx.setStrokeColor(NSColor.black.withAlphaComponent(0.35 * alpha).cgColor)
+        ctx.setLineWidth(width + 2 * (edge ?? width))
         ctx.strokePath()
+        build(ctx)
+        ctx.setStrokeColor(NSColor.white.withAlphaComponent(alpha).cgColor)
+        ctx.setLineWidth(width)
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     /// Which edges a point grabs: "l", "r", "t", "b" combinations; empty = inside (move).
@@ -662,10 +810,10 @@ final class CropOverlayView: NSView {
     override func mouseDown(with event: NSEvent) {
         // A click in the workspace ends editing in the toolbar fields, which applies what was typed (like Return).
         if let canvas = superview, window?.firstResponder !== canvas { window?.makeFirstResponder(canvas) }
-        let p = convert(event.locationInWindow, from: nil)
+        let p = pixelRounded(convert(event.locationInWindow, from: nil))
+        state.isDragging = false
         guard let e = edges(at: p) else { drag = .none; return }
         drag = e.isEmpty ? .move(start: p, original: state.rect) : .edge(e)
-        state.isDragging = true
         if e.isEmpty { NSCursor.closedHand.set() } else { reportHandle(e, pointer: p) }
     }
 
@@ -675,7 +823,8 @@ final class CropOverlayView: NSView {
         // Dragging past the visible area scrolls it (the room grows as the frame goes); only then, as autoscroll
         // otherwise nudged the view on every drag.
         if !visibleRect.contains(p) { autoscroll(with: event) }
-        p.x = p.x.rounded(); p.y = p.y.rounded()
+        p = pixelRounded(p)
+        state.isDragging = true
         let snap = state.snapToEdges && !event.modifierFlags.contains(.command)
         let size = state.imageSize, threshold = 8 / magnification()
         // Soft snapping: within the threshold of one of the screenshot's edges a frame edge sits on it; dragging on
@@ -712,6 +861,12 @@ final class CropOverlayView: NSView {
         state.clamp()
         onRectChange?(true)
         if case .edge(let e) = drag { reportHandle(e, pointer: p) }
+    }
+
+    /// To the screenshot's pixel grid (two per point on Retina), so the frame can sit on any pixel's edge.
+    private func pixelRounded(_ p: CGPoint) -> CGPoint {
+        let s = state.pixelScale
+        return CGPoint(x: (p.x * s).rounded() / s, y: (p.y * s).rounded() / s)
     }
 
     /// A corner is the point it sets; an edge the spot on it nearest the pointer.

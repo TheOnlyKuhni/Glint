@@ -29,8 +29,13 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
     private var cropBackdrop: CropBackdropView?
     private var cropLens: CropLensView?
     private var cropScrollObserver: NSObjectProtocol?
-    /// Rotations/flips done during this crop session (Cancel undoes them).
-    fileprivate var cropImageEdits = 0
+    /// Crop and Resize record a step once a change comes to rest (see `watchSteps`).
+    fileprivate var stepTimer: Timer?
+    private lazy var sessionUndoManager: SessionUndoManager = {
+        let manager = SessionUndoManager()
+        manager.owner = self
+        return manager
+    }()
     /// Straighten turns this (the flattened screenshot); nil until needed, and after Rotate or Flip.
     fileprivate var straightenSource: CGImage?
     fileprivate var straightenPending = false
@@ -637,16 +642,70 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     // MARK: Undo
 
+    /// While cropping or resizing nothing has reached the screenshot yet (the canvas shows a preview until Crop or
+    /// Resize is clicked): ⌘Z steps back through the frame, the typed values, presets, Straighten, Add Canvas and
+    /// Rotate/Flip of this session, never past its start into the edits before it.
     @objc func undo(_ sender: Any?) {
         canvas.endTextEditing()
-        // Resize shows its result live; Cancel takes it back.
-        if doc.isResizing { NSSound.beep(); return }
+        if let state = crop ?? resize {
+            let edits = state.imageEdits
+            guard let step = state.undo() else { NSSound.beep(); return }
+            stepRestored(step, imageEditsBefore: edits)
+            return
+        }
         if doc.undoManager.canUndo { doc.undoManager.undo() } else { NSSound.beep() }
     }
 
     @objc func redo(_ sender: Any?) {
-        if doc.isResizing { NSSound.beep(); return }
+        if let state = crop ?? resize {
+            let edits = state.imageEdits
+            guard let step = state.redo() else { NSSound.beep(); return }
+            stepRestored(step, imageEditsBefore: edits)
+            return
+        }
         if doc.undoManager.canRedo { doc.undoManager.redo() } else { NSSound.beep() }
+    }
+
+    var sessionCanUndo: Bool { (crop ?? resize)?.canUndo ?? false }
+    var sessionCanRedo: Bool { (crop ?? resize)?.canRedo ?? false }
+    var sessionName: String { crop != nil ? "Crop Change" : "Resize Change" }
+
+    /// A Crop or Resize step came back: Rotate and Flip in it are the document's own undo steps; the canvas, the
+    /// room and the previews follow the restored values.
+    private func stepRestored(_ step: CropState.Snapshot, imageEditsBefore edits: Int) {
+        if step.imageEdits < edits {
+            for _ in step.imageEdits..<edits where doc.undoManager.canUndo { doc.undoManager.undo() }
+        } else if step.imageEdits > edits {
+            for _ in edits..<step.imageEdits where doc.undoManager.canRedo { doc.undoManager.redo() }
+        }
+        guard crop != nil else { return }  // Resize's preview follows its values by itself
+        if step.imageEdits != edits { straightenSource = nil }
+        cropLens?.image = nil
+        updateStraightenPreview()
+        layOutCropRoom()
+    }
+
+    /// Records a Crop or Resize step when a change has come to rest (not mid-drag): typed values, a preset, a drag,
+    /// the Straighten slider stopping.
+    fileprivate func watchSteps(_ state: CropState) {
+        withObservationTracking { _ = state.snapshot } onChange: { [weak self, weak state] in
+            DispatchQueue.main.async {
+                guard let self, let state, self.crop === state || self.resize === state else { return }
+                self.scheduleStep(state)
+                self.watchSteps(state)
+            }
+        }
+    }
+
+    private func scheduleStep(_ state: CropState) {
+        stepTimer?.invalidate()
+        stepTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self, weak state] _ in
+            MainActor.assumeIsolated {
+                guard let self, let state else { return }
+                if state.isDragging || NSEvent.pressedMouseButtons & 1 != 0 { self.scheduleStep(state); return }
+                state.settle()
+            }
+        }
     }
 
     @objc func delete(_ sender: Any?) { doc.deleteSelected() }
@@ -663,10 +722,12 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
     func transformImage(_ t: ImageTransform) {
         guard !doc.isResizing else { NSSound.beep(); return }
         canvas.endTextEditing()
+        crop?.settle()
         doc.transform(t)
         if let state = crop {
-            cropImageEdits += 1
+            state.imageEdits += 1
             state.imageTransformed(t, newSize: doc.imageSize)
+            state.settle()
             straightenSource = nil
             cropLens?.image = nil
             updateStraightenPreview()
@@ -686,11 +747,19 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
         case #selector(undo(_:)):
+            if let state = crop ?? resize {
+                menuItem.title = crop != nil ? "Undo Crop Change" : "Undo Resize Change"
+                return state.canUndo
+            }
             menuItem.title = doc.undoManager.undoMenuItemTitle
-            return doc.undoManager.canUndo && !doc.isResizing
+            return doc.undoManager.canUndo
         case #selector(redo(_:)):
+            if let state = crop ?? resize {
+                menuItem.title = crop != nil ? "Redo Crop Change" : "Redo Resize Change"
+                return state.canRedo
+            }
             menuItem.title = doc.undoManager.redoMenuItemTitle
-            return doc.undoManager.canRedo && !doc.isResizing
+            return doc.undoManager.canRedo
         case #selector(rotateRight(_:)), #selector(rotateLeft(_:)), #selector(flipHorizontally(_:)), #selector(flipVertically(_:)):
             return !doc.isResizing
         default:
@@ -700,7 +769,8 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     // MARK: NSWindowDelegate
 
-    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { doc.undoManager }
+    /// The window answers ⌘Z (and the Edit menu) with this: while cropping or resizing, the steps of that session.
+    func windowWillReturnUndoManager(_ window: NSWindow) -> UndoManager? { crop ?? resize != nil ? sessionUndoManager : doc.undoManager }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         canvas.endTextEditing()
@@ -913,7 +983,6 @@ extension AnnotateWindowController {
         crop = state
         doc.isCropping = true
         doc.backgroundBeforeCrop = doc.background
-        cropImageEdits = 0
         straightenSource = nil
         // Background mode would edit that room: it's left while cropping and comes back afterwards.
         modeBeforeCrop = editorModel.mode
@@ -955,9 +1024,23 @@ extension AnnotateWindowController {
         // like the result.
         updateCropRoom()
         updateCropFill()
+        state.startSteps()
+        watchSteps(state)
+        watchPadding(state)
 
         window?.makeFirstResponder(canvas)
         DispatchQueue.main.async { self.zoomToFit() }
+    }
+
+    /// Add Canvas changes the room the result needs.
+    private func watchPadding(_ state: CropState) {
+        withObservationTracking { _ = state.padding } onChange: { [weak self, weak state] in
+            DispatchQueue.main.async {
+                guard let self, let state, self.crop === state else { return }
+                self.updateCropRoom(growOnly: true)
+                self.watchPadding(state)
+            }
+        }
     }
 
     /// The lens beside the pointer, on whichever side has room.
@@ -993,7 +1076,6 @@ extension AnnotateWindowController {
         doc.selectedID = nil
         let state = CropState(imageSize: doc.imageSize)
         state.pixelScale = doc.scale
-        state.fill = .auto  // only fills room added in Canvas size: the screenshot's edge color
         resize = state
         resizeSource = doc.flattened()
         modeBeforeResize = editorModel.mode
@@ -1003,13 +1085,15 @@ extension AnnotateWindowController {
         editorModel.mode = .resize
         window?.makeFirstResponder(canvas)
         observeResize(state)
+        state.startSteps()
+        watchSteps(state)
         estimateFileSize(resizeSource, current: true)
     }
 
     /// Every change in Resize shows on the canvas: the screenshot at its new size and look.
     private func observeResize(_ state: CropState) {
         withObservationTracking {
-            _ = state.outputScaleX; _ = state.outputScaleY; _ = state.padding; _ = state.resampling; _ = state.fill
+            _ = state.outputScaleX; _ = state.outputScaleY; _ = state.resampling
         } onChange: { [weak self, weak state] in
             DispatchQueue.main.async {
                 guard let self, let state, self.resize === state else { return }
@@ -1065,6 +1149,7 @@ extension AnnotateWindowController {
             doc.showPreview(nil)
         }
         resize = nil
+        stepTimer?.invalidate()
         resizeSource = nil
         resizePreviewPending = false
         doc.isResizing = false
@@ -1086,9 +1171,9 @@ extension AnnotateWindowController {
             doc.replaceImage(result, name: "Crop")
             doc.cropRatio = (state.ratio, state.ratio == .customRatio ? state.typedRatio : nil)
         } else if !apply {
-            for _ in 0..<cropImageEdits where doc.undoManager.canUndo { doc.undoManager.undo() }
+            for _ in 0..<state.imageEdits where doc.undoManager.canUndo { doc.undoManager.undo() }
         }
-        cropImageEdits = 0
+        stepTimer?.invalidate()
         canvas.previewImage = nil
         straightenSource = nil
         let restored = doc.backgroundBeforeCrop
@@ -1118,6 +1203,7 @@ extension AnnotateWindowController {
     fileprivate func updateCropFill() {
         guard let state = crop else { return }
         cropBackdrop?.fill = state.fillColor(for: doc.baseImage)
+        cropOverlay?.fill = cropBackdrop?.fill
     }
 
     @objc fileprivate func cropCustomFill() {
@@ -1128,7 +1214,7 @@ extension AnnotateWindowController {
     }
 
     @objc private func cropFillColorChanged(_ sender: NSColorPanel) {
-        guard let state = crop ?? resize else { return }
+        guard let state = crop else { return }
         state.fill = .custom(AnnotationColor(sender.color).hex)
         updateCropFill()
     }
@@ -1158,15 +1244,18 @@ extension AnnotateWindowController {
     /// Trim to Content: the frame moves in to what's inside a plain border (white margins, an empty window background).
     fileprivate func trimToContent() {
         guard let state = crop, let image = canvas.previewImage ?? doc.flattened() else { return }
-        guard let content = CropState.contentRect(of: image, scale: doc.scale) else {
+        guard let content = CropState.contentRect(of: image, scale: doc.scale, margin: max(Defaults[Prefs.trimMargin], 0)) else {
             NSSound.beep()
             Toast.show(title: "Nothing to trim", detail: "There's no plain border around the content.")
             return
         }
+        state.settle()
         state.platform = nil
         state.ratio = .freeform
         state.typedRatio = nil
         state.rect = content
+        state.clamp()
+        state.settle()
         updateCropRoom(growOnly: true)
     }
 
@@ -1183,7 +1272,7 @@ extension AnnotateWindowController {
     func updateCropRoom(growOnly: Bool = false) {
         guard let state = crop else { return }
         let image = CGRect(origin: .zero, size: state.imageSize)
-        let content = image.union(state.rect)
+        let content = image.union(state.canvasRect)
         let visible = scrollView.contentView.bounds.size
         let pad = min(max(visible.width, visible.height, 200), 6000)
         var room = content.insetBy(dx: -pad, dy: -pad).integral
@@ -1195,6 +1284,7 @@ extension AnnotateWindowController {
         }
         // The room itself draws nothing: the backdrop behind the scroll view shows the fill.
         cropBackdrop?.fill = state.fillColor(for: doc.baseImage)
+        cropOverlay?.fill = cropBackdrop?.fill
         var bg = BackgroundStyle(fill: .transparent)
         bg.expansion = BackgroundStyle.Insets(top: -room.minY, left: -room.minX, bottom: room.maxY - image.height, right: room.maxX - image.width)
         cropOverlay?.frame = room
@@ -1228,7 +1318,7 @@ extension AnnotateWindowController {
     /// Fit while cropping: the screenshot and the frame, with room for the handles.
     func cropZoomToFit() {
         guard let state = crop else { return }
-        let content = CGRect(origin: .zero, size: state.imageSize).union(state.rect)
+        let content = CGRect(origin: .zero, size: state.imageSize).union(state.canvasRect)
         let available = scrollView.frame.size
         let fit = min((available.width - 120) / content.width, (available.height - 120) / content.height)
         cropZoom(fit, center: CGPoint(x: content.midX, y: content.midY))
@@ -1245,9 +1335,20 @@ extension AnnotateWindowController {
         }
         if let state = resize {
             if let f = query["scale"].flatMap(Double.init) { state.setScale(CGFloat(f)) }
-            if let p = query["pad"].flatMap(Double.init) { let v = CGFloat(p); state.padding = CropState.Padding(top: v, left: v, bottom: v, right: v) }
             if query["sharp"] == "1" { state.resampling = .sharp }
         }
+        if let state = crop {
+            if let p = query["pad"].flatMap(Double.init) { let v = CGFloat(p); state.padding = CropState.Padding(top: v, left: v, bottom: v, right: v) }
+            if let w = query["w"].flatMap(Double.init) { state.setFrame(width: CGFloat(w)) }
+            if query["trim"] == "1" { trimToContent() }
+            if let size = query["exact"] {
+                let parts = size.split(separator: "x").compactMap { Int($0) }
+                if parts.count == 2 { state.apply(PlatformSize(width: parts[0], height: parts[1], use: "")); updateCropRoom(growOnly: true) }
+            }
+        }
+        if query["apply"] == "1" { if crop != nil { applyCrop() } else { applyResize() } }
+        if query["undo"] == "1" { undo(nil) }
+        if query["redo"] == "1" { redo(nil) }
     }
 }
 #endif
@@ -1280,7 +1381,12 @@ struct CropDraftField: View {
     let current: String
     var placeholder = ""
     var width: CGFloat = 34
+    /// Characters that can be typed (others don't appear); nil = any.
+    var allowed: ((Character) -> Bool)? = nil
     let commit: (String) -> Void
+
+    static let number: (Character) -> Bool = { $0.isNumber || $0 == "." || $0 == "," || $0 == " " }
+    static let signedNumber: (Character) -> Bool = { number($0) || $0 == "-" || $0 == "−" }
     @State private var draft = ""
     /// What Return last applied, so leaving the field afterwards doesn't apply it again.
     @State private var submitted: String?
@@ -1294,6 +1400,9 @@ struct CropDraftField: View {
             .onSubmit { commit(draft); submitted = draft }
             .onAppear { draft = current }
             .onChange(of: current) { _, value in draft = value }
+            .onChange(of: draft) { _, value in
+                if let allowed, !value.allSatisfy(allowed) { draft = value.filter(allowed) }
+            }
             .onChange(of: focused) { _, isFocused in
                 if isFocused {
                     clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
@@ -1326,7 +1435,7 @@ struct CropRatioField: View {
 
     var body: some View {
         let terms = state.ratioTerms
-        CropDraftField(current: width ? terms.0 : terms.1) { text in
+        CropDraftField(current: width ? terms.0 : terms.1, allowed: CropDraftField.number) { text in
             let pair = text.split(separator: ":")
             if pair.count == 2, let a = CropNumber.parse(String(pair[0])), let b = CropNumber.parse(String(pair[1])) {
                 // "a:b" is always width:height; the other field first, so the edited axis is the one that changes.
@@ -1376,4 +1485,16 @@ struct CropAwareBarButton: View {
             .disabled(doc.isCropping || doc.isResizing)
             .opacity(doc.isCropping || doc.isResizing ? 0.45 : 1)
     }
+}
+
+/// ⌘Z while cropping or resizing: the window asks its undo manager, so this one steps through the session
+/// (`AnnotateWindowController.undo`) instead of the document's history.
+final class SessionUndoManager: UndoManager {
+    weak var owner: AnnotateWindowController?
+    override var canUndo: Bool { owner?.sessionCanUndo ?? false }
+    override var canRedo: Bool { owner?.sessionCanRedo ?? false }
+    override var undoMenuItemTitle: String { "Undo \(owner?.sessionName ?? "")" }
+    override var redoMenuItemTitle: String { "Redo \(owner?.sessionName ?? "")" }
+    override func undo() { owner?.undo(nil) }
+    override func redo() { owner?.redo(nil) }
 }

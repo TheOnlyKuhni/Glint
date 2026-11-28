@@ -140,6 +140,8 @@ struct AnnotateSettingsView: View {
     @AppStorage(Prefs.annotateExpandCanvas) private var expandCanvas
     @AppStorage(Prefs.annotateAlwaysOnTop) private var alwaysOnTop
     @AppStorage(Prefs.editorTabs) private var editorTabs
+    @AppStorage(Prefs.cropGrid) private var cropGrid
+    @AppStorage(Prefs.trimMargin) private var trimMargin
     @AppStorage("annotate.handDrawnTools") private var handDrawnTools = ""
 
     var body: some View {
@@ -164,6 +166,20 @@ struct AnnotateSettingsView: View {
                 Toggle(isOn: $expandCanvas) {
                     Text("Grow canvas to fit annotations")
                     Text("Annotations past the edge widen the canvas on every side, so the screenshot stays centered. Off: they're cut off at the screenshot's edge. Also in the editor's bottom bar.")
+                }
+            }
+            Section("Crop") {
+                Picker(selection: $cropGrid) {
+                    ForEach(CropOverlayView.Grid.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    Text("Grid in the crop frame")
+                    Text("Lines that divide the frame in thirds, to place things by the rule of thirds. Straighten shows a finer grid either way.")
+                }
+                Picker(selection: $trimMargin) {
+                    ForEach([0, 4, 8, 16, 24, 32], id: \.self) { Text($0 == 0 ? "None (tight)" : "\($0) px").tag($0) }
+                } label: {
+                    Text("Trim to Content keeps a margin of")
+                    Text("How much of the plain border stays around the content.")
                 }
             }
             Section("Window") {
