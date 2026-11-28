@@ -53,7 +53,7 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
     static func open(image: CGImage, scale: CGFloat, name: String) -> AnnotateWindowController {
         let controller = AnnotateWindowController(document: AnnotationDocument(image: image, scale: scale, fileName: name))
         open.append(controller)
-        updateActivationPolicy()
+        DockPresence.windowWillOpen()
         NSApp.bringToFront()
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
@@ -112,12 +112,6 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
         guard let image = NSImage(pasteboard: .general),
               let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { NSSound.beep(); return }
         open(image: cg, scale: image.size.width > 0 ? CGFloat(cg.width) / image.size.width : 1, name: FileNaming.name(for: Date()))
-    }
-
-    /// Shows a Dock icon while an editor is open (Annotate setting "Show Dock icon").
-    private static func updateActivationPolicy() {
-        let wantsDock = (!open.isEmpty || VideoEditorWindowController.hasOpenEditors) && Defaults[Prefs.annotateShowDockIcon]
-        NSApp.setActivationPolicy(wantsDock ? .regular : .accessory)
     }
 
     // MARK: Setup
@@ -732,7 +726,6 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
         if let defaultsObserver { NotificationCenter.default.removeObserver(defaultsObserver) }
         if sourceItem != nil { finish(with: sourceItem) }  // closed without Done: the original comes back
         Self.open.removeAll { $0 === self }
-        Self.updateActivationPolicy()
     }
 }
 

@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.make()
         NSApp.servicesProvider = self
         statusItemController = StatusItemController()
+        DockPresence.start()
         ShortcutManager.shared.onTrigger = { action in AppRouter.perform(action) }
         ShortcutManager.shared.start()
         HistoryStore.shared.prune()

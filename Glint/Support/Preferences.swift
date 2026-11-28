@@ -145,7 +145,8 @@ enum Prefs {
     /// Off (the default): a placed object stays unselected, so the next click draws again.
     static let annotateSelectPlaced = Pref(key: "annotate.selectPlaced", defaultValue: false)
     static let annotateAlwaysOnTop = Pref(key: "annotate.alwaysOnTop", defaultValue: false)
-    static let annotateShowDockIcon = Pref(key: "annotate.showDockIcon", defaultValue: true)
+    /// Settings › General: Glint in the Dock and ⌘-Tab while any of its windows is open (the key is from when it was the editor's).
+    static let showDockIconWithWindows = Pref(key: "annotate.showDockIcon", defaultValue: true)
     /// Whether the screenshot and video editors open as tabs of one window, and the New Tab shortcut ("code:modifiers"
     /// of `KeyCombo`, ⌘T by default; empty = none).
     static let editorTabs = Pref(key: "editor.tabs", defaultValue: EditorTabs.system)

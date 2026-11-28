@@ -3,6 +3,7 @@ import SwiftUI
 
 struct GeneralSettingsView: View {
     @AppStorage(Prefs.showMenuBarIcon) private var showMenuBarIcon
+    @AppStorage(Prefs.showDockIconWithWindows) private var showDockIcon
     @AppStorage(Prefs.hideDesktopIconsWhileCapturing) private var hideDesktopIcons
     @AppStorage(Prefs.playSounds) private var playSounds
     @AppStorage(Prefs.shutterSound) private var shutterSound
@@ -24,6 +25,10 @@ struct GeneralSettingsView: View {
                 Toggle(isOn: $showMenuBarIcon) {
                     Text("Show menu bar icon")
                     Text("Glint keeps running without it and shortcuts still work. Open Glint again from your Applications folder to get back here; ⌘Q quits it from this window.")
+                }
+                Toggle(isOn: $showDockIcon) {
+                    Text("Show in the Dock while a window is open")
+                    Text("Settings, an editor or the library put Glint in the Dock and in ⌘-Tab; it leaves when you close the last one.")
                 }
             }
 
