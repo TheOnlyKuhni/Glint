@@ -69,20 +69,30 @@ final class CloudShare {
     }
 
     /// "Upload Last Capture" (menu bar, shortcut, `glint://upload-last-capture`).
+    /// The newest capture (also after a relaunch, from the history). Uploaded already: its link is copied again, no
+    /// second upload; uploading right now: the progress shows. The upload's progress shows in a toast, as nothing
+    /// else on screen may show it.
     static func uploadLastCapture() {
-        guard GlintCloud.isAvailable, let last = HistoryStore.shared.lastCapture else { NSSound.beep(); return }
-        shared.share(last.fileURL)
+        let file = HistoryStore.shared.lastCapture?.fileURL ?? HistoryStore.shared.entries().first?.fileURL
+        guard GlintCloud.isAvailable, let file, FileManager.default.fileExists(atPath: file.path) else { NSSound.beep(); return }
+        shared.share(file, showsProgress: true)
     }
 
-    /// Copies the file's link, uploading it first if it has none yet.
-    func share(_ file: URL) {
-        guard GlintCloud.isAvailable, states[file] == nil else { return }
+    /// Copies the file's link, uploading it first if it has none yet. `showsProgress`: a toast follows the upload
+    /// (for uploads started where no Quick Access card or History shows it), and says so when it was uploaded before.
+    func share(_ file: URL, showsProgress: Bool = false) {
+        guard GlintCloud.isAvailable else { return }
+        if let state = states[file] {
+            if showsProgress, case .uploading = state { Toast.showUpload(of: file) }
+            return
+        }
         if let link = link(for: file) {
-            copyAndAnnounce(link)
+            copyAndAnnounce(link, again: showsProgress)
             return
         }
         guard confirmFirstUpload() else { return }
         states[file] = .uploading(0)
+        if showsProgress { Toast.showUpload(of: file) }
         Task {
             do {
                 let result = try await GlintCloud.upload(file) { [weak self] fraction in
@@ -98,6 +108,7 @@ final class CloudShare {
                 if states[file] == .done { states[file] = nil }
             } catch {
                 states[file] = nil
+                if showsProgress { Toast.dismiss() }
                 glintLog("Glint Cloud upload failed: \(error)")
                 showFailure(error, title: "Couldn't upload to Glint Cloud")
             }
@@ -124,9 +135,11 @@ final class CloudShare {
     func copy(_ link: CloudLink) -> String { copy(url: link.url, fileURL: link.fileURL, name: link.name) }
 
     /// Copies the link and says so in a toast (with an Open button).
-    private func copyAndAnnounce(_ link: CloudLink) {
+    /// `again`: it was uploaded before, and the toast says so (nothing was uploaded this time).
+    private func copyAndAnnounce(_ link: CloudLink, again: Bool = false) {
         let text = copy(link)
-        Toast.show(title: Defaults[Prefs.cloudCopyFormat] == .markdown ? "Markdown copied" : "Link copied", detail: text, link: link.url)
+        let copied = Defaults[Prefs.cloudCopyFormat] == .markdown ? "Markdown copied" : "Link copied"
+        Toast.show(title: again ? "Already uploaded · \(copied)" : copied, detail: text, link: link.url)
     }
 
     /// Deletes the file's upload after asking: its link stops working.
