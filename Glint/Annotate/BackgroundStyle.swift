@@ -261,6 +261,8 @@ final class BackgroundImages {
     /// The background images that ship with Glint (Resources/Backgrounds, `background-<name>.jpg`), with their titles.
     static let presets: [(name: String, title: String)] = [
         ("aurora", "Aurora"), ("silk", "Silk"), ("glass", "Glass"), ("dunes", "Dunes"), ("alpine", "Mountain Lake"),
+        ("space", "Space"), ("forest", "Forest"), ("ocean", "Ocean"), ("snow", "Snow"),
+        ("glass-honey", "Honey Glass"), ("glass-aqua", "Aqua Glass"), ("glass-rose", "Rose Glass"), ("glass-violet", "Violet Glass"),
     ]
 
     static func presetURL(_ name: String) -> URL? { Bundle.main.url(forResource: "background-\(name)", withExtension: "jpg") }

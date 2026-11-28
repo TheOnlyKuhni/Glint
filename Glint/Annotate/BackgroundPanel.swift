@@ -42,11 +42,46 @@ enum BackgroundPresets {
     }
 }
 
-/// The screenshot editor's Background mode (sidebar): presets, fills, and padding, inset, shadow, corners,
-/// alignment and ratio.
+/// What the Background controls edit: the screenshot editor's background or the video editor's.
+struct BackgroundTarget {
+    /// nil = None.
+    var style: BackgroundStyle?
+    var change: (BackgroundStyle?) -> Void
+    /// "screenshot" or "video", for the texts.
+    var subject: String
+    /// The screenshot editor keeps the sliders with None (a transparent fill); a video can't be transparent.
+    var allowsTransparent: Bool
+    /// The fill a slider starts with under None.
+    var emptyFill: BackgroundStyle.Fill = .transparent
+    /// A window capture has its own shadow and corners: only padding applies.
+    var isWindowCapture = false
+    /// Slider values as percent (video) instead of points (screenshot).
+    var showsPercent = false
+}
+
+/// The screenshot editor's Background mode (sidebar).
 struct BackgroundPanel: View {
     @Bindable var doc: AnnotationDocument
+
+    var body: some View {
+        ScrollView {
+            BackgroundControls(target: BackgroundTarget(style: doc.background, change: { style in
+                doc.changeBackground(to: style)
+                if let style { BackgroundStyle.lastUsed = style }
+            }, subject: "screenshot", allowsTransparent: true, isWindowCapture: doc.isWindowCapture))
+            .padding(EditorSidebar.padding)
+        }
+        .scrollIndicators(.never)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Background, the same in both editors: None and presets, fills (gradients, images, wallpapers, plain colors), the
+/// card's sliders (padding, inset, corners, shadow, brightness, blur) and where it sits (alignment, ratio).
+struct BackgroundControls: View {
+    let target: BackgroundTarget
     @State private var showAllGradients = false
+    @State private var showAllImages = false
     @State private var wallpaperLoaded = false
     @State private var presets = BackgroundStyle.presets
     @State private var showWallpapers = false
@@ -54,13 +89,8 @@ struct BackgroundPanel: View {
     private let images = BackgroundImages.shared
 
     var body: some View {
-        ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Background").font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                    Text("Put the screenshot on a backdrop, with padding, shadow and round corners.")
-                        .font(.system(size: 12)).foregroundStyle(Color(white: 0.55)).fixedSize(horizontal: false, vertical: true)
-                }
+                EditorPanelTitle(title: "Background", subtitle: "Put the \(target.subject) on a backdrop, with padding, shadow and round corners.")
                 // None and the presets side by side, then the backdrop, the card's sliders, and where it sits.
                 HStack(spacing: 8) {
                     noneButton
@@ -77,10 +107,6 @@ struct BackgroundPanel: View {
                 sliders.sectionBreak()
                 placement.sectionBreak()
             }
-            .padding(EdgeInsets(top: 22, leading: 22, bottom: 20, trailing: 22))
-        }
-        .scrollIndicators(.never)
-        .frame(maxWidth: .infinity)
         .task {
             await images.prepare()
             wallpaperLoaded = true
@@ -97,7 +123,7 @@ struct BackgroundPanel: View {
                 Button(preset.name ?? "Preset \(i + 1)") { apply(preset) }
             }
             Divider()
-            Button("Save Current Background as Preset…", action: savePreset).disabled(doc.background == nil)
+            Button("Save Current Background as Preset…", action: savePreset).disabled(target.style == nil)
             if !presets.isEmpty {
                 Menu("Delete Preset") {
                     ForEach(Array(presets.enumerated()), id: \.offset) { i, preset in
@@ -110,11 +136,11 @@ struct BackgroundPanel: View {
 
     private var noneButton: some View {
         Button {
-            // None keeps the slider values and shows no backdrop (transparent).
-            if var bg = doc.background { bg.fill = .transparent; doc.changeBackground(to: bg) }
+            // None keeps the slider values and shows no backdrop (transparent); a video just has none.
+            if !target.allowsTransparent { target.change(nil) } else if var bg = target.style { bg.fill = .transparent; target.change(bg) }
         } label: {
             // Like the video editor's None: a dark box, with a blue border while it's the choice.
-            let none = doc.background == nil || doc.background?.fill == .transparent
+            let none = target.style == nil || target.style?.fill == .transparent
             Text("None").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 30)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(W.box))
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(none ? W.blue : .clear, lineWidth: 2))
@@ -122,25 +148,15 @@ struct BackgroundPanel: View {
         }
         // Hover darkens, press shrinks: like the video editor's None button.
         .buttonStyle(HoverButtonStyle())
-        .help("No background")
+        .help("No background around the \(target.subject)")
     }
 
     private var gradientSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                sectionTitle("Gradients")
-                Spacer()
-                Button { showAllGradients.toggle() } label: {
-                    HStack(spacing: 3) {
-                        Text(showAllGradients ? "Show less" : "Show more")
-                        Image(systemName: showAllGradients ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .bold))
-                    }
-                }
-                .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Color(white: 0.62))
-            }
+            showMoreHeader("Gradients", expanded: $showAllGradients)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 9), count: 5), spacing: 10) {
-                ForEach(0..<(showAllGradients ? BackgroundPalette.count : 10), id: \.self) { i in
-                    Swatch(selected: doc.background?.fill == .gradient(i)) {
+                ForEach(0..<(showAllGradients ? BackgroundPalette.count : 5), id: \.self) { i in
+                    Swatch(selected: target.style?.fill == .gradient(i)) {
                         Image(nsImage: BackgroundPalette.swatch(i)).resizable()
                     } action: { select(.gradient(i)) }
                 }
@@ -151,10 +167,10 @@ struct BackgroundPanel: View {
     /// The images that ship with Glint.
     private var imageSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("Images")
+            showMoreHeader("Images", expanded: $showAllImages)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 9), count: 5), alignment: .leading, spacing: 10) {
-                ForEach(BackgroundImages.presets, id: \.name) { preset in
-                    Swatch(selected: doc.background?.fill == .preset(preset.name)) {
+                ForEach(BackgroundImages.presets.prefix(showAllImages ? BackgroundImages.presets.count : 5), id: \.name) { preset in
+                    Swatch(selected: target.style?.fill == .preset(preset.name)) {
                         imageFill(images.presetThumbnail(preset.name))
                     } action: { select(.preset(preset.name)) }
                     .help(preset.title)
@@ -167,10 +183,10 @@ struct BackgroundPanel: View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle("Wallpapers")
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 9), count: 5), alignment: .leading, spacing: 10) {
-                Swatch(selected: doc.background?.fill == .wallpaper) { imageFill(images.wallpaper) } action: { select(.wallpaper) }
+                Swatch(selected: target.style?.fill == .wallpaper) { imageFill(images.wallpaper) } action: { select(.wallpaper) }
                     .help("Desktop wallpaper")
                 ForEach(customPaths, id: \.self) { path in
-                    Swatch(selected: doc.background?.fill == .customImage(path)) {
+                    Swatch(selected: target.style?.fill == .customImage(path)) {
                         imageFill(images.thumbnail(path) ?? images.image(for: .customImage(path)))
                     } action: { select(.customImage(path)) }
                     .contextMenu { Button("Remove") { removeCustomImage(path) } }
@@ -187,16 +203,22 @@ struct BackgroundPanel: View {
                 .help("Add a macOS wallpaper or your own image")
                 .popover(isPresented: $showWallpapers, arrowEdge: .trailing) { wallpaperPicker }
             }
-            if isImageFill {
-                // Also for the Images row above (the blur belongs to whichever image is in use).
-                // How blurred the wallpaper or image is (its brightness is the Brightness slider).
-                HStack(spacing: 8) {
-                    Text("Blur").font(.system(size: 12.5)).foregroundStyle(Color(white: 0.62)).frame(width: 34, alignment: .leading)
-                    ChoiceButtons(titles: ["None", "Light", "Medium", "Strong"], selected: blurLevel,
-                                  helps: ["Sharp", "A little blurred", "Blurred", "Very blurred"]) { setBlur($0) }
+        }
+    }
+
+    /// A row of swatches' title, with Show more / Show less on the right.
+    private func showMoreHeader(_ title: String, expanded: Binding<Bool>) -> some View {
+        HStack {
+            sectionTitle(title)
+            Spacer()
+            Button { expanded.wrappedValue.toggle() } label: {
+                HStack(spacing: 3) {
+                    Text(expanded.wrappedValue ? "Show less" : "Show more")
+                    Image(systemName: expanded.wrappedValue ? "chevron.up" : "chevron.down").font(.system(size: 8, weight: .bold))
                 }
-                .padding(.top, 4)
             }
+            .buttonStyle(.plain).font(.system(size: 11.5)).foregroundStyle(Color(white: 0.62))
+            .help(expanded.wrappedValue ? "Show one row of \(title.lowercased())" : "Show all \(title.lowercased())")
         }
     }
 
@@ -223,37 +245,43 @@ struct BackgroundPanel: View {
         .frame(width: 310)
     }
 
+    /// A slider's shown range: points for a screenshot, percent for a video.
+    private func shown(_ points: CGFloat) -> CGFloat { target.showsPercent ? 100 : points }
+
     private var isImageFill: Bool {
-        switch doc.background?.fill {
+        switch target.style?.fill {
         case .wallpaper, .customImage, .preset, .blurred: true
         default: false
         }
     }
 
     private var blurLevel: Int {
-        if case .blurred = doc.background?.fill { return 3 }
-        return doc.background?.blur ?? 0
+        if case .blurred = target.style?.fill { return 3 }
+        return target.style?.blur ?? 0
     }
 
     private func setBlur(_ level: Int) {
-        guard var bg = doc.background else { return }
+        guard var bg = target.style, level != blurLevel else { return }
         // The old blurred-wallpaper fills become the wallpaper with a blur level.
         if case .blurred = bg.fill { bg.fill = .wallpaper }
         bg.blur = level
-        doc.changeBackground(to: bg)
-        BackgroundStyle.lastUsed = bg
+        target.change(bg)
     }
 
     private var colorSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle("Plain color")
             colorRow(BackgroundPalette.colorsDark) {
-                Button { select(.transparent) } label: {
-                    Checker().frame(width: 18, height: 18).clipShape(Circle())
-                        .overlay(Circle().strokeBorder(doc.background?.fill == .transparent ? Color.white : .white.opacity(0.2),
-                                                       lineWidth: doc.background?.fill == .transparent ? 2 : 0.5))
+                if target.allowsTransparent {
+                    Button { select(.transparent) } label: {
+                        Checker().frame(width: 18, height: 18).clipShape(Circle())
+                            .overlay(Circle().strokeBorder(target.style?.fill == .transparent ? Color.white : .white.opacity(0.2),
+                                                           lineWidth: target.style?.fill == .transparent ? 2 : 0.5))
+                    }
+                    .buttonStyle(.plain).help("Transparent")
+                } else {
+                    Color.clear.frame(width: 18, height: 18)
                 }
-                .buttonStyle(.plain).help("Transparent")
             }
             colorRow(BackgroundPalette.colorsLight) {
                 Button {
@@ -270,7 +298,7 @@ struct BackgroundPanel: View {
     private func colorRow(_ colors: [UInt32], @ViewBuilder trailing: () -> some View) -> some View {
         HStack(spacing: 0) {
             ForEach(colors, id: \.self) { hex in
-                let selected = doc.background?.fill == .color(hex)
+                let selected = target.style?.fill == .color(hex)
                 Button { select(.color(hex)) } label: {
                     Circle().fill(Color(nsColor: BackgroundPalette.nsColor(hex))).frame(width: 18, height: 18)
                         .overlay(Circle().strokeBorder(selected ? Color.white : .white.opacity(0.15), lineWidth: selected ? 2 : 0.5))
@@ -285,24 +313,35 @@ struct BackgroundPanel: View {
     /// Two columns: labels start either at the left edge or at the second column; rows 14pt apart.
     private var sliders: some View {
         VStack(alignment: .leading, spacing: 14) {
-            labeledSlider("Padding", value: binding(\.padding), range: BackgroundStyle.maxPadding)
+            labeledSlider("Padding", value: binding(\.padding), range: shown(BackgroundStyle.maxPadding))
             HStack(alignment: .top, spacing: 16) {
-                labeledSlider("Inset", value: binding(\.inset), range: BackgroundStyle.maxInset)
-                    .disabled(doc.isWindowCapture)
+                labeledSlider("Inset", value: binding(\.inset), range: shown(BackgroundStyle.maxInset))
+                    .disabled(target.isWindowCapture)
                 // A window capture already has its own shadow and rounded corners.
-                labeledSlider("Corners", value: binding(\.corners), range: BackgroundStyle.maxCornerPercent).disabled(doc.isWindowCapture)
+                labeledSlider("Corners", value: binding(\.corners), range: shown(BackgroundStyle.maxCornerPercent)).disabled(target.isWindowCapture)
             }
             HStack(alignment: .top, spacing: 16) {
-                BrightnessSlider(value: Binding(get: { doc.background?.brightness ?? 1 }, set: { value in
-                    var bg = doc.background ?? BackgroundStyle(fill: .transparent)
+                labeledSlider("Shadow", value: binding(\.shadow), range: shown(BackgroundStyle.maxShadow)).disabled(target.isWindowCapture)
+                BrightnessSlider(value: Binding(get: { target.style?.brightness ?? 1 }, set: { value in
+                    var bg = target.style ?? BackgroundStyle(fill: target.emptyFill)
                     bg.brightness = abs(value - 1) < 0.005 ? nil : value
-                    doc.changeBackground(to: bg)
-                    BackgroundStyle.lastUsed = bg
+                    target.change(bg)
                 }))
                 .frame(maxWidth: .infinity)
-                .disabled(doc.background == nil || doc.background?.fill == .transparent)
-                labeledSlider("Shadow", value: binding(\.shadow), range: BackgroundStyle.maxShadow).disabled(doc.isWindowCapture)
+                .disabled(target.style == nil || target.style?.fill == .transparent)
             }
+            // How blurred an image or wallpaper backdrop is: four steps, named above the slider.
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    sectionTitle("Blur")
+                    Spacer(minLength: 4)
+                    Text(["None", "Light", "Medium", "Strong"][min(max(blurLevel, 0), 3)])
+                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
+                }
+                StepSlider(value: Binding(get: { Double(blurLevel) }, set: { setBlur(Int($0.rounded())) }), range: 0...3, step: 1, ticks: 4)
+            }
+            .disabled(!isImageFill)
+            .help(isImageFill ? "How blurred the image backdrop is" : "For image and wallpaper backdrops")
         }
     }
 
@@ -331,7 +370,7 @@ struct BackgroundPanel: View {
                         }
                     }
                     Toggle("Auto-balance", isOn: binding(\.autoBalance)).toggleStyle(.checkbox).font(.system(size: 12.5))
-                        .disabled(doc.isWindowCapture)
+                        .disabled(target.isWindowCapture)
                         .help("The screenshot's edge color fades into the background around it")
                         .padding(.top, 4)
                 }
@@ -340,11 +379,11 @@ struct BackgroundPanel: View {
     }
 
     private func alignmentCell(_ index: Int) -> some View {
-        let selected = doc.background?.alignment == index
+        let selected = target.style?.alignment == index
         return Button {
-            var bg = doc.background ?? BackgroundStyle(fill: .transparent)
+            var bg = target.style ?? BackgroundStyle(fill: target.emptyFill)
             bg.alignment = index
-            doc.changeBackground(to: bg)
+            target.change(bg)
         } label: {
             RoundedRectangle(cornerRadius: 3).strokeBorder(Color.secondary, lineWidth: 1)
                 .frame(width: 24, height: 18)
@@ -375,31 +414,28 @@ struct BackgroundPanel: View {
 
     private func binding<V>(_ keyPath: WritableKeyPath<BackgroundStyle, V>) -> Binding<V> {
         Binding(
-            get: { (doc.background ?? BackgroundStyle(fill: .transparent))[keyPath: keyPath] },
+            get: { (target.style ?? BackgroundStyle(fill: target.emptyFill))[keyPath: keyPath] },
             set: { newValue in
                 // With "None", moving a slider starts a transparent background.
-                var bg = doc.background ?? BackgroundStyle(fill: .transparent)
+                var bg = target.style ?? BackgroundStyle(fill: target.emptyFill)
                 bg[keyPath: keyPath] = newValue
-                doc.changeBackground(to: bg)
-                BackgroundStyle.lastUsed = bg
+                target.change(bg)
             }
         )
     }
 
     private func select(_ fill: BackgroundStyle.Fill) {
-        var bg = doc.background ?? BackgroundStyle(fill: fill)
+        var bg = target.style ?? BackgroundStyle(fill: fill)
         bg.fill = fill
         // Without padding (or a ratio) the backdrop wouldn't show: give it some, like the video editor does.
         if bg.paddingPoints == 0, bg.ratio == .auto { bg.padding = 0.3 }
-        doc.changeBackground(to: bg)
-        BackgroundStyle.lastUsed = bg
+        target.change(bg)
     }
 
     private func apply(_ preset: BackgroundStyle) {
         var preset = preset
         preset.name = nil
-        doc.changeBackground(to: preset)
-        BackgroundStyle.lastUsed = preset
+        target.change(preset)
     }
 
     private func confirmDelete(_ index: Int) {
@@ -409,7 +445,7 @@ struct BackgroundPanel: View {
 
     /// "+": asks for a name, then saves the current background as a preset.
     private func savePreset() {
-        guard let bg = doc.background else { return }
+        guard let bg = target.style else { return }
         BackgroundPresets.save(bg)
         presets = BackgroundStyle.presets
     }

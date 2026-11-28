@@ -18,7 +18,7 @@ struct CaptionsInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            InspectorHeader("Captions", value: project.edit.captions.isEmpty ? nil : "\(project.edit.captions.count)")
+            EditorPanelTitle(title: "Captions", subtitle: VideoEditorState.Section.captions.subtitle)
             if project.edit.captions.isEmpty {
                 generateSection
             } else {

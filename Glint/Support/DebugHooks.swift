@@ -24,6 +24,7 @@ import ScreenCaptureKit
 ///     glint://debug-settings?pane=screenshots   (a Settings pane)
 ///     glint://debug-history   (opens the Capture History)
 ///     glint://debug-open?path=   (a video in the video editor)
+///     glint://debug-video-frame?path=/tmp/f.png&t=0.5   (a frame of the frontmost video edit, rendered like the export)
 ///     glint://debug-support-note   (the 50th-capture support note, right away)
 ///     glint://debug-state   (logs the frontmost video editor's playhead and timeline scroll)
 ///     glint://debug-key?…&queue=1   (through the app's event queue, so event monitors see it)
@@ -69,6 +70,19 @@ enum DebugHooks {
         if command == "debug-open", let path = query["path"] {
             // A video in the video editor (images open with `open -a`).
             VideoEditorWindowController.open(url: URL(fileURLWithPath: path))
+            return true
+        }
+        if command == "debug-video-frame", let path = query["path"] {
+            // One frame of the frontmost video editor's edit, rendered as the export renders it (background, filters).
+            guard let editor = NSApp.orderedWindows.compactMap({ $0.windowController as? VideoEditorWindowController }).first else { return true }
+            let project = editor.project, t = Double(query["t"] ?? "") ?? 0.5
+            Task {
+                guard let still = await project.still(at: t, maxSize: project.sourceSize) else { return }
+                let output = VideoFrameRenderer(project.renderSettings()).render(CIImage(cgImage: still), time: t)
+                if let image = CIContext().createCGImage(output, from: output.extent) {
+                    try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                }
+            }
             return true
         }
         if command == "debug-history" {

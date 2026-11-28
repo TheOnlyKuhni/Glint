@@ -74,24 +74,43 @@ nonisolated extension CameraLayout {
     }
 }
 
-/// The Background section: the screenshot editor's fills around the video, with padding, shadow and corners.
+/// The Background section: the screenshot editor's Background tool around the video, with the same settings and
+/// look (`VideoBackdrop` draws it with the screenshot editor's code, scaled to the video).
 nonisolated struct VideoBackground: Equatable, Codable {
     var fill: BackgroundStyle.Fill = .gradient(0)
-    /// 0…1 = 0…25% of the video's shorter side on every side.
+    /// The screenshot editor's slider values (0…1); see `BackgroundStyle`.
     var padding: Double = 0
     var shadow: Double = 0
-    /// 0…1 = 0…50% of the shorter side (fully round at the end, like the screenshot editor's Corners).
     var corners: Double = 0
-    static let maxCornerFraction = 0.5
     var ratio: BackgroundStyle.Ratio = .auto
+    var inset: Double = 0
+    var autoBalance = false
+    /// 0.5…1.5 (nil = 1), and none, light, medium or strong blur of an image backdrop (nil = none).
+    var brightness: Double?
+    var blur: Int?
+    /// 0…8, row-major 3×3; 4 is centered.
+    var alignment = 4
 
-    var isVisible: Bool { padding > 0 || ratio != .auto }
+    var isVisible: Bool { padding > 0 || ratio != .auto || inset > 0 }
 }
 
-/// Background presets are shared with the screenshot editor; the sliders' positions carry over.
+nonisolated extension VideoBackground {
+    /// Saves from before inset, auto-balance, brightness, blur and alignment take their defaults.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self), d = VideoBackground()
+        self.init(fill: c.value(.fill, or: d.fill), padding: c.value(.padding, or: d.padding), shadow: c.value(.shadow, or: d.shadow),
+                  corners: c.value(.corners, or: d.corners), ratio: c.value(.ratio, or: d.ratio), inset: c.value(.inset, or: d.inset),
+                  autoBalance: c.value(.autoBalance, or: d.autoBalance), brightness: c.value(.brightness, or: nil),
+                  blur: c.value(.blur, or: nil), alignment: c.value(.alignment, or: d.alignment))
+    }
+}
+
+/// Background presets are shared with the screenshot editor; every setting carries over.
 extension VideoBackground {
     init(preset: BackgroundStyle) {
-        self.init(fill: preset.fill, padding: Double(preset.padding), shadow: Double(preset.shadow), corners: Double(preset.corners), ratio: preset.ratio)
+        self.init(fill: preset.fill, padding: Double(preset.padding), shadow: Double(preset.shadow), corners: Double(preset.corners),
+                  ratio: preset.ratio, inset: Double(preset.inset), autoBalance: preset.autoBalance,
+                  brightness: preset.brightness.map(Double.init), blur: preset.blur, alignment: preset.alignment)
     }
 
     var preset: BackgroundStyle {
@@ -100,8 +119,94 @@ extension VideoBackground {
         style.shadow = CGFloat(shadow)
         style.corners = CGFloat(corners)
         style.ratio = ratio
+        style.inset = CGFloat(inset)
+        style.autoBalance = autoBalance
+        style.brightness = brightness.map { CGFloat($0) }
+        style.blur = blur
+        style.alignment = alignment
         return style
     }
+}
+
+/// Where the video and its backdrop go: the screenshot editor's layout for a screenshot whose shorter side is
+/// `referenceShortSide` points (so padding, inset and corners look the same on any video), scaled to fit the video's
+/// own pixel size (Auto) or that size widened to the ratio.
+struct VideoBackdrop {
+    static let referenceShortSide: CGFloat = 1200
+    /// The output size (even pixels), and the video's place in it (y-up pixels).
+    let size: CGSize
+    let video: CGRect
+    /// Pixels per layout point, the layout's screenshot size and where it sits (y-down points).
+    let unit: CGFloat
+    let imageSize: CGSize
+    let imageOrigin: CGPoint
+    let style: BackgroundStyle?
+
+    init(video: CGSize, background: VideoBackground) {
+        guard background.isVisible, video.width > 0, video.height > 0 else {
+            size = video; self.video = CGRect(origin: .zero, size: video); unit = 1; imageSize = video; imageOrigin = .zero; style = nil
+            return
+        }
+        let style = background.preset
+        let k = min(video.width, video.height) / Self.referenceShortSide
+        let image = CGSize(width: video.width / k, height: video.height / k)
+        let layout = style.layout(for: image)
+        var target = video
+        if let r = style.ratio.value {
+            if target.width / target.height < r { target.width = target.height * r } else { target.height = target.width / r }
+        }
+        let u = min(target.width / layout.canvasSize.width, target.height / layout.canvasSize.height)
+        // Even pixel sizes keep H.264 happy.
+        let size = CGSize(width: max((layout.canvasSize.width * u / 2).rounded() * 2, 2), height: max((layout.canvasSize.height * u / 2).rounded() * 2, 2))
+        let w = image.width * u, h = image.height * u
+        self.size = size
+        self.video = CGRect(x: layout.imageOrigin.x * u, y: size.height - layout.imageOrigin.y * u - h, width: w, height: h)
+        unit = u
+        imageSize = image
+        imageOrigin = layout.imageOrigin
+        self.style = style
+    }
+
+    /// Layout points (y-down, the screenshot's top-left at 0,0) → output pixels (y-up), times `scale`.
+    func transform(scale: CGFloat = 1) -> CGAffineTransform {
+        CGAffineTransform(translationX: 0, y: size.height * scale).scaledBy(x: unit * scale, y: -unit * scale)
+            .translatedBy(x: imageOrigin.x, y: imageOrigin.y)
+    }
+
+    /// The backdrop with everything the screenshot editor draws around the screenshot (fill, brightness, blur,
+    /// shadow, auto-balance, inset), at `scale` times the output size. `frame` gives the edge color.
+    func drawBackdrop(frame: CGImage?, scale: CGFloat = 1) -> CGImage? {
+        guard let style else { return nil }
+        let w = Int((size.width * scale).rounded()), h = Int((size.height * scale).rounded())
+        guard w > 0, h > 0, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                                space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                                                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        ctx.concatenate(transform(scale: scale))
+        let base = frame ?? Self.gray
+        style.drawBackdrop(imageSize: imageSize, baseImage: base, ctx: ctx, deviceScale: unit * scale)
+        return ctx.makeImage()
+    }
+
+    /// The card's outer shape (output pixels, y-up), which clips the video like the screenshot editor's.
+    var cardShape: CGPath? {
+        guard let style else { return nil }
+        let ins = style.insetPoints
+        let path = BackgroundStyle.cornerPath(CGRect(origin: .zero, size: imageSize).insetBy(dx: -ins, dy: -ins), radii: style.cornerRadii(imageSize: imageSize))
+        var t = transform()
+        return path.copy(using: &t)
+    }
+
+    /// The largest corner radius in output pixels (split screen's cards use it).
+    var cornerRadius: CGFloat { (style?.cornerRadii(imageSize: imageSize).max() ?? 0) * unit }
+
+    private static let gray: CGImage = {
+        let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(gray: 0.5, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        return ctx.makeImage()!
+    }()
 }
 
 enum ZoomAnimation: String, Codable { case smooth, dynamic }
@@ -515,19 +620,23 @@ final class VideoProject: ObservableObject {
     // MARK: Rendering
 
     /// The output frame size: the video, or the background canvas around it.
-    var renderSize: CGSize { VideoFrameRenderer.canvas(for: sourceSize, background: background).size }
+    var renderSize: CGSize { VideoBackdrop(video: sourceSize, background: background).size }
 
     /// A snapshot for the frame renderer (the background picture is drawn here, on the main thread).
     /// `includeBackground: false` is the editor preview: just the video with its zooms (the editor draws the
     /// background, padding, corners and shadow around it as layers, so those settings change instantly).
     func renderSettings(outputScale: CGFloat = 1, includeBackground: Bool = true, includeCaptions: Bool = true) -> VideoRenderSettings {
         let background = includeBackground ? self.background : VideoBackground()
-        let canvas = VideoFrameRenderer.canvas(for: sourceSize, background: background)
-        var backdrop: CGImage?
-        if background.isVisible { backdrop = Self.drawBackdrop(background.fill, size: canvas.size) }
-        return VideoRenderSettings(sourceSize: sourceSize, canvasSize: canvas.size, card: canvas.card, backdrop: backdrop,
+        let canvas = VideoBackdrop(video: sourceSize, background: background)
+        var backdrop: CGImage?, plain: CGImage?
+        if background.isVisible {
+            backdrop = canvas.drawBackdrop(frame: edgeFrameIfNeeded())
+            plain = Self.drawBackdrop(background.fill, size: canvas.size)
+        }
+        return VideoRenderSettings(sourceSize: sourceSize, canvasSize: canvas.size, card: canvas.video, backdrop: backdrop,
+                                   plainBackdrop: plain, cardShape: canvas.cardShape,
                                    shadow: background.isVisible ? background.shadow : 0,
-                                   cornerRadius: background.corners * VideoBackground.maxCornerFraction * min(canvas.card.width, canvas.card.height),
+                                   cornerRadius: canvas.cornerRadius,
                                    zooms: zooms, animation: zoomAnimation, motionBlur: Double(motionBlur) / 3, outputScale: outputScale,
                                    overlay: makeOverlay(), captions: includeCaptions ? makeCaptions() : nil,
                                    autoBarsColor: autoBarsColorIfNeeded(), filters: filterSpans, filterScope: edit.filterScope)
@@ -610,15 +719,34 @@ final class VideoProject: ObservableObject {
         return FollowPath(start: zoom.start, centers: centers)
     }
 
-    /// The backdrop for the editor preview (cached per fill; shown aspect-filled behind the video).
+    /// The backdrop for the editor preview: the whole canvas around the video (shadow, inset, auto-balance included)
+    /// about 1200 pixels wide, cached per background.
     func previewBackdrop() -> CGImage? {
-        if let cached = backdropCache, cached.fill == background.fill { return cached.image }
-        let aspect = sourceSize.height > 0 ? sourceSize.width / sourceSize.height : 16 / 9
-        let image = Self.drawBackdrop(background.fill, size: CGSize(width: 1200, height: (1200 / aspect).rounded()))
-        backdropCache = (background.fill, image)
+        let frame = edgeFrameIfNeeded()
+        if let cached = backdropCache, cached.background == background, cached.hasFrame == (frame != nil) { return cached.image }
+        let canvas = VideoBackdrop(video: sourceSize, background: background)
+        let image = canvas.drawBackdrop(frame: frame, scale: min(1200 / max(canvas.size.width, 1), 1))
+        backdropCache = (background, frame != nil, image)
         return image
     }
-    private var backdropCache: (fill: BackgroundStyle.Fill, image: CGImage?)?
+    private var backdropCache: (background: VideoBackground, hasFrame: Bool, image: CGImage?)?
+
+    /// A frame of the recording for the inset's and auto-balance's edge color (loaded once, when first needed).
+    private var edgeFrame: CGImage?
+    private var loadingEdgeFrame = false
+    private func edgeFrameIfNeeded() -> CGImage? {
+        guard background.inset > 0 || background.autoBalance else { return edgeFrame }
+        guard edgeFrame == nil, !loadingEdgeFrame, sourceDuration > 0 else { return edgeFrame }
+        loadingEdgeFrame = true
+        Task { [weak self] in
+            guard let self else { return }
+            let frame = await self.still(at: min(0.5, self.duration / 2), maxSize: CGSize(width: 800, height: 800))
+            self.edgeFrame = frame
+            self.loadingEdgeFrame = false
+            if frame != nil { self.revision += 1 }
+        }
+        return nil
+    }
 
     static func drawBackdrop(_ fill: BackgroundStyle.Fill, size: CGSize) -> CGImage? {
         let w = Int(size.width.rounded()), h = Int(size.height.rounded())
@@ -716,6 +844,9 @@ struct VideoRenderSettings: @unchecked Sendable {
     /// Where the video sits on the canvas (y-up, like Core Image).
     var card: CGRect
     var backdrop: CGImage?
+    /// Just the fill (split screen's bars), and the card's shape that clips the video (y-up pixels).
+    var plainBackdrop: CGImage?
+    nonisolated(unsafe) var cardShape: CGPath?
     var shadow: Double
     var cornerRadius: CGFloat
     var zooms: [VideoZoom]
@@ -762,25 +893,6 @@ nonisolated final class VideoFrameRenderer: @unchecked Sendable {
         backdropImage = nil
         splitLayers = [:]
         lock.unlock()
-    }
-
-    /// The canvas around a video: padding on every side, widened to a fixed ratio if one is picked.
-    static func canvas(for video: CGSize, background: VideoBackground) -> (size: CGSize, card: CGRect) {
-        guard background.isVisible, video.width > 0 else { return (video, CGRect(origin: .zero, size: video)) }
-        // The output keeps the video's own pixel size (Auto) or that size widened to the ratio; padding never changes
-        // it: the video shrinks inside the canvas instead.
-        var size = video
-        if let r = background.ratio.value {
-            if size.width / size.height < r { size.width = size.height * r } else { size.height = size.width / r }
-        }
-        // Even pixel sizes keep H.264 happy.
-        size = CGSize(width: (size.width / 2).rounded() * 2, height: (size.height / 2).rounded() * 2)
-        let pad = background.padding * 0.25 * min(size.width, size.height)
-        let inner = CGSize(width: max(size.width - pad * 2, 2), height: max(size.height - pad * 2, 2))
-        let s = min(inner.width / video.width, inner.height / video.height, 1)
-        let w = video.width * s, h = video.height * s
-        let card = CGRect(x: (size.width - w) / 2, y: (size.height - h) / 2, width: w, height: h)
-        return (size, card)
     }
 
     /// Smooth: nearly straight, with short eased ends (constant speed in the middle, max slope 1.33).
@@ -1040,26 +1152,20 @@ nonisolated final class VideoFrameRenderer: @unchecked Sendable {
     private func makeLayers(_ s: VideoRenderSettings) {
         guard let backdrop = s.backdrop else { base = nil; mask = nil; backdropImage = nil; return }
         let canvas = CGRect(origin: .zero, size: s.canvasSize)
-        backdropImage = CIImage(cgImage: backdrop).cropped(to: canvas)
-        var layer = CIImage(cgImage: backdrop).cropped(to: canvas)
-        let shape = CGPath(roundedRect: s.card, cornerWidth: s.cornerRadius, cornerHeight: s.cornerRadius, transform: nil)
-        // The screenshot Background tool's shadow, scaled to the video's card.
-        let k = min(s.card.width, s.card.height) / BackgroundShadow.measuredShortSide
-        for l in BackgroundShadow.layers(s.shadow) {
-            if let shadow = Self.shape(shape, size: s.canvasSize, color: CGColor(gray: 0, alpha: l.opacity)) {
-                let soft = shadow.clampedToExtent().applyingGaussianBlur(sigma: l.sigma * k)
-                    .transformed(by: CGAffineTransform(translationX: 0, y: -l.offset * k)).cropped(to: canvas)
-                layer = soft.composited(over: layer)
-            }
-        }
-        base = layer
-        mask = Self.shape(shape, size: s.canvasSize, color: CGColor(gray: 1, alpha: 1))
+        backdropImage = CIImage(cgImage: s.plainBackdrop ?? backdrop).cropped(to: canvas)
+        // The backdrop already has the shadow, auto-balance and inset (drawn like the screenshot editor's).
+        base = CIImage(cgImage: backdrop).cropped(to: canvas)
+        // The video shows inside its own rectangle, clipped by the card's shape.
+        let shape = CGMutablePath()
+        shape.addPath(s.cardShape ?? CGPath(rect: s.card, transform: nil))
+        mask = Self.shape(shape, size: s.canvasSize, color: CGColor(gray: 1, alpha: 1), clip: s.card)
     }
 
-    private static func shape(_ path: CGPath, size: CGSize, color: CGColor) -> CIImage? {
+    private static func shape(_ path: CGPath, size: CGSize, color: CGColor, clip: CGRect? = nil) -> CIImage? {
         let w = Int(size.width), h = Int(size.height)
         guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        if let clip { ctx.clip(to: clip) }
         ctx.setFillColor(color)
         ctx.addPath(path)
         ctx.fillPath()

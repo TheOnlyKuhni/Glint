@@ -10,7 +10,7 @@ struct CursorInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            InspectorHeader("Cursor")
+            EditorPanelTitle(title: "Cursor", subtitle: VideoEditorState.Section.cursor.subtitle)
             MainSwitch(title: "Show cursor", isOn: $project.edit.cursor.show, help: "Draw the cursor in the video")
             VStack(alignment: .leading, spacing: 10) {
                 InspectorHeader("Size", percent: $project.edit.cursor.size, range: 0.5...3).padding(.top, 8)
@@ -96,7 +96,7 @@ struct KeystrokesInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            InspectorHeader("Keystrokes")
+            EditorPanelTitle(title: "Keystrokes", subtitle: VideoEditorState.Section.keystrokes.subtitle)
             if let studio = project.studio, !studio.keysRecorded {
                 InfoBox { Text("Keystrokes weren't recorded: Glint needs the Input Monitoring permission (System Settings → Privacy & Security).") }
             } else if project.studio?.keys.isEmpty ?? true {
@@ -144,7 +144,7 @@ struct CameraInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            InspectorHeader("Camera")
+            EditorPanelTitle(title: "Camera", subtitle: VideoEditorState.Section.camera.subtitle)
             if project.hasCamera {
                 InfoBox { Text("The default camera. Camera actions on the timeline change it for a while: full size, resized, split or hidden.") }
             }
@@ -205,7 +205,7 @@ struct CameraLayoutInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let kinds = CameraLayout.Kind.allCases
-            InspectorHeader("Camera action")
+            EditorPanelTitle(title: "Camera Action", subtitle: "What the camera does during this part of the video.")
             ChoiceButtons(titles: kinds.map(\.shortTitle), selected: kinds.firstIndex(of: layout.kind) ?? 0,
                           helps: ["The camera fills the whole video", "The camera gets its own size, shape and corner here",
                                   "The camera takes one side of the frame and the screen the rest", "No camera here"]) { i in edit { $0.kind = kinds[i] } }

@@ -157,12 +157,3 @@ private struct FilterSlider: View {
         }
     }
 }
-
-/// A setting's title in both editors' sidebars (under the panel's white headline).
-struct EditorSubheading: View {
-    let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        Text(text).font(.system(size: 12.5)).foregroundStyle(Color(white: 0.62))
-    }
-}

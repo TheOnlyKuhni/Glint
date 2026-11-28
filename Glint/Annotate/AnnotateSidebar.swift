@@ -176,7 +176,7 @@ struct AnnotateSidebar: View {
     private func scrolling(@ViewBuilder _ content: () -> some View) -> some View {
         ScrollView {
             content()
-                .padding(EdgeInsets(top: 22, leading: 22, bottom: 20, trailing: 22))
+                .padding(EditorSidebar.padding)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.never)
@@ -198,18 +198,8 @@ private struct FilterPanel: View {
     }
 }
 
-/// The sidebar's title: the mode or tool in white, a short line of what it does under it.
-private struct PanelTitle: View {
-    let title: String
-    let subtitle: String
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-            Text(subtitle).font(.system(size: 12)).foregroundStyle(Color(white: 0.55)).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.bottom, 6)
-    }
-}
+/// The sidebar's title: the mode or tool in white, a short line of what it does under it (shared with the video editor).
+private typealias PanelTitle = EditorPanelTitle
 
 /// A square-ish choice in the sidebar's look: dark box, blue when selected, lighter while hovered.
 private struct TileButton<Label: View>: View {

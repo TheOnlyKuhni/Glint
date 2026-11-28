@@ -30,15 +30,15 @@ struct VideoEditorContent: View {
     static let timelineHeight: CGFloat = 258
     /// With captions, the timeline grows by their track.
     static let captionTrackHeight: CGFloat = 34
-    /// The window's smallest height: the 28pt title bar and the head bar, the rail's icons (10 + 6 × 30 + 7 gaps of
-    /// 20 + the 30pt scissors + 14) and the whole timeline, so nothing under the video gets cut off.
-    static let minWindowHeight: CGFloat = 28 + EditorHeadBar.height + 374 + timelineHeight
+    /// The window's smallest height: the 28pt title bar and the head bar, the rail's icons (12 + 8 × 34 + 9 gaps of
+    /// 14 + the 34pt scissors + 14) and the whole timeline, so nothing under the video gets cut off.
+    static let minWindowHeight: CGFloat = 28 + EditorHeadBar.height + 458 + timelineHeight
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 VideoRail(state: state)
-                    .frame(width: 49)
+                    .frame(width: EditorSidebar.railWidth)
                 Rectangle().fill(W.line).frame(width: 1)
                 VideoInspector(project: project, state: state, actions: actions)
                     .frame(width: 272)
@@ -83,50 +83,43 @@ private struct PlayerSurface: NSViewRepresentable {
 
 final class PreviewCanvasView: NSView {
     private let backdrop = CALayer()
-    private let shadowLayer = CALayer()
-    /// The wide one of the two shadow layers (`BackgroundShadow`).
-    private let wideShadowLayer = CALayer()
     private let card = CALayer()
+    private let cardMask = CAShapeLayer()
     private let playerLayer = AVPlayerLayer()
     private var background = VideoBackground()
     private var sourceSize = CGSize(width: 16, height: 9)
     /// The player shows the whole canvas, background included (split screen): no layers around it.
     private var baked = false
-    private var backdropFill: Glint.BackgroundStyle.Fill?
+    private var backdropImage: CGImage?
 
     init(player: AVPlayer) {
         super.init(frame: .zero)
         wantsLayer = true
-        backdrop.contentsGravity = .resizeAspectFill
+        backdrop.contentsGravity = .resize
         backdrop.masksToBounds = true
         backdrop.cornerRadius = 10
         backdrop.cornerCurve = .continuous
-        shadowLayer.shadowColor = NSColor.black.cgColor
-        wideShadowLayer.shadowColor = NSColor.black.cgColor
         card.masksToBounds = true
         card.cornerCurve = .continuous
         playerLayer.player = player
         playerLayer.videoGravity = .resize
         card.addSublayer(playerLayer)
         layer?.addSublayer(backdrop)
-        layer?.addSublayer(wideShadowLayer)
-        layer?.addSublayer(shadowLayer)
         layer?.addSublayer(card)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func update(background: VideoBackground, sourceSize: CGSize, baked: Bool, backdrop image: () -> CGImage?) {
-        guard background != self.background || sourceSize != self.sourceSize || baked != self.baked || backdropFill == nil else { return }
+        // The backdrop (fill, shadow, inset, auto-balance) is one picture, drawn again when the background changes
+        // (or the recording's edge color has come in).
+        let picture = background.isVisible && !baked ? image() : nil
+        guard background != self.background || sourceSize != self.sourceSize || baked != self.baked || picture !== backdropImage else { return }
         self.background = background
         self.sourceSize = sourceSize
         self.baked = baked
-        // Drawn once a background shows (remembering the fill only then: a ratio picked with the default fill
-        // showed an empty backdrop before).
-        if background.isVisible, backdropFill != background.fill {
-            backdropFill = background.fill
-            backdrop.contents = image()
-        }
+        backdropImage = picture
+        backdrop.contents = picture
         layoutLayers()
     }
 
@@ -139,8 +132,7 @@ final class PreviewCanvasView: NSView {
         guard sourceSize.width > 0, bounds.width > 0 else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        var canvas = VideoFrameRenderer.canvas(for: sourceSize, background: background)
-        if baked { canvas.card = CGRect(origin: .zero, size: canvas.size) }
+        let canvas = VideoBackdrop(video: sourceSize, background: baked ? VideoBackground() : background)
         let k = min(bounds.width / canvas.size.width, bounds.height / canvas.size.height)
         let fit = CGRect(x: (bounds.width - canvas.size.width * k) / 2, y: (bounds.height - canvas.size.height * k) / 2,
                          width: canvas.size.width * k, height: canvas.size.height * k)
@@ -148,25 +140,21 @@ final class PreviewCanvasView: NSView {
         backdrop.isHidden = !visible
         backdrop.frame = fit
         // The canvas (y-up, like the layers here) scaled into the view.
-        let cardRect = visible
-            ? CGRect(x: fit.minX + canvas.card.minX * k, y: fit.minY + canvas.card.minY * k, width: canvas.card.width * k, height: canvas.card.height * k)
+        let videoRect = visible
+            ? CGRect(x: fit.minX + canvas.video.minX * k, y: fit.minY + canvas.video.minY * k, width: canvas.video.width * k, height: canvas.video.height * k)
             : fit
-        let radius = visible ? background.corners * VideoBackground.maxCornerFraction * min(canvas.card.width, canvas.card.height) * k : 10
-        card.frame = cardRect
-        card.cornerRadius = min(radius, min(cardRect.width, cardRect.height) / 2)
+        card.frame = videoRect
         playerLayer.frame = card.bounds
-        // Same shadow as the export.
-        let layers = visible ? BackgroundShadow.layers(background.shadow) : []
-        let scale = min(canvas.card.width, canvas.card.height) / BackgroundShadow.measuredShortSide * k
-        for (i, shadow) in [shadowLayer, wideShadowLayer].enumerated() {
-            shadow.isHidden = i >= layers.count
-            guard i < layers.count else { continue }
-            shadow.frame = cardRect
-            shadow.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: cardRect.size), cornerWidth: card.cornerRadius,
-                                       cornerHeight: card.cornerRadius, transform: nil)
-            shadow.shadowRadius = layers[i].sigma * scale
-            shadow.shadowOffset = CGSize(width: 0, height: -layers[i].offset * scale)
-            shadow.shadowOpacity = Float(layers[i].opacity)
+        if visible, let shape = canvas.cardShape {
+            // The card's shape, moved into the video layer's own coordinates.
+            var t = CGAffineTransform(translationX: -canvas.video.minX * k, y: -canvas.video.minY * k).scaledBy(x: k, y: k)
+            cardMask.path = shape.copy(using: &t)
+            cardMask.frame = card.bounds
+            card.mask = cardMask
+            card.cornerRadius = 0
+        } else {
+            card.mask = nil
+            card.cornerRadius = 10
         }
         CATransaction.commit()
     }
@@ -219,7 +207,7 @@ private struct VideoRail: View {
     @ObservedObject var state: VideoEditorState
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 14) {
             ForEach(VideoEditorState.Section.allCases, id: \.self) { section in
                 railButton(selected: state.section == section && state.selectedZoom == nil && state.selectedCamera == nil,
                            title: section.title, help: section.title) {
@@ -236,7 +224,7 @@ private struct VideoRail: View {
             } action: { state.scissors.toggle() }
             .padding(.bottom, 14)
         }
-        .padding(.top, 10)
+        .padding(.top, 12)
     }
 
     private func railButton(selected: Bool, title: String, help: String, @ViewBuilder icon: () -> some View, action: @escaping () -> Void) -> some View {
@@ -282,6 +270,20 @@ private struct VideoRailButton: View {
 }
 
 extension VideoEditorState.Section {
+    /// What the section is for (under its headline).
+    var subtitle: String {
+        switch self {
+        case .cursor: "How the pointer looks and moves, and how clicks show."
+        case .keystrokes: "Show the keys you pressed while recording."
+        case .audio: "The recording's sound and its volume."
+        case .captions: "Subtitles made from what's said in the recording."
+        case .camera: "The webcam picture recorded with the screen."
+        case .background: "Put the video on a backdrop, with padding, shadow and round corners."
+        case .filters: "Give the video a color look, or the whole frame with its background."
+        case .animation: "How zooms move, and the motion blur while they do."
+        }
+    }
+
     var title: String {
         switch self {
         case .cursor: "Cursor"
@@ -358,7 +360,7 @@ private struct VideoInspector: View {
                     }
                 }
             }
-            .padding(EdgeInsets(top: 26, leading: 25, bottom: 20, trailing: 25))
+            .padding(EditorSidebar.padding)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.never)
@@ -366,7 +368,7 @@ private struct VideoInspector: View {
 
     private func studioOnly(_ title: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            InspectorHeader(title)
+            EditorPanelTitle(title: title, subtitle: state.section.subtitle)
             InfoBox { Text(text) }
         }
     }
@@ -536,7 +538,7 @@ private struct VideoFilterInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            InspectorHeader("Filters")
+            EditorPanelTitle(title: "Filters", subtitle: VideoEditorState.Section.filters.subtitle)
             if project.clips.count > 1 {
                 InfoBox {
                     Text(segment == nil
@@ -581,7 +583,7 @@ private struct AudioInspector: View {
     @ObservedObject var project: VideoProject
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            InspectorHeader("Audio")
+            EditorPanelTitle(title: "Audio", subtitle: VideoEditorState.Section.audio.subtitle)
             if project.hasAudio {
                 // The switch first, then the volume in a box (0–200%, 100% in the middle).
                 Toggle(isOn: $project.edit.includeAudio) { Text("Include audio").font(.system(size: 13.5)).foregroundStyle(.white) }
@@ -615,8 +617,8 @@ private struct AnimationInspector: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Titled like the other sections.
-            InspectorHeader("Animation")
-            InspectorHeader("Motion Blur", value: Self.blurNames[project.motionBlur]).padding(.top, 8)
+            EditorPanelTitle(title: "Animation", subtitle: VideoEditorState.Section.animation.subtitle)
+            InspectorHeader("Motion Blur", value: Self.blurNames[project.motionBlur])
             StepSlider(value: Binding(get: { Double(project.motionBlur) }, set: { project.motionBlur = Int($0.rounded()) }),
                        range: 0...3, step: 1, ticks: 4)
                 .help("How much the picture blurs while a zoom moves")
@@ -656,7 +658,8 @@ private struct ZoomInspector: View {
     /// Laid out like a camera action: what it is and how long, its level, where it looks, then the shared settings.
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            InspectorHeader("Zoom", value: span)
+            EditorPanelTitle(title: "Zoom", subtitle: "Where this zoom looks and how far it zooms in.")
+            InspectorHeader("Time", value: span)
             LengthPicker(length: zoom.end - zoom.start) { project.setLength(zoom: zoom.id, $0) }
                 .padding(.top, 8)
             divider
@@ -769,164 +772,27 @@ private struct ZoomFocusPicker: View {
     }
 }
 
-/// The Background section: None, gradients, wallpapers, plain colors, aspect ratio, padding, shadow, corners.
+/// The Background section: the screenshot editor's Background controls, for the video.
 private struct VideoBackgroundInspector: View {
     @ObservedObject var project: VideoProject
-    @State private var showAllGradients = false
-    @State private var wallpaperReady = BackgroundImages.shared.wallpaper != nil
-    @State private var presets = BackgroundStyle.presets
-    private var bg: VideoBackground { project.background }
-    private let grid = Array(repeating: GridItem(.fixed(38), spacing: 10), count: 5)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                InspectorHeader("Background")
-                presetMenu
+        let bg = project.background
+        BackgroundControls(target: BackgroundTarget(style: bg.isVisible ? bg.preset : nil, change: { style in
+            if let style {
+                var next = VideoBackground(preset: style)
+                // Picking a fill under None: some padding, so it shows.
+                if !next.isVisible { next.padding = 0.3 }
+                project.background = next
+            } else {
+                // None: no padding, inset or ratio (the fill and the other sliders are kept for next time).
+                var next = project.background
+                next.padding = 0
+                next.inset = 0
+                next.ratio = .auto
+                project.background = next
             }
-            Button { project.background.padding = 0; project.background.ratio = .auto } label: {
-                Text("None").font(.system(size: 13.5, weight: .semibold)).frame(maxWidth: .infinity).frame(height: 40)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(W.box))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(bg.isVisible ? .clear : W.blue, lineWidth: 2.5))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(HoverButtonStyle())
-            .help("No background around the video")
-            HStack {
-                InspectorHeader("Gradients")
-                Button { showAllGradients.toggle() } label: {
-                    HStack(spacing: 3) {
-                        Text(showAllGradients ? "Show less" : "Show more")
-                        Image(systemName: showAllGradients ? "chevron.up" : "chevron.down").font(.system(size: 9, weight: .bold))
-                    }
-                    .font(.system(size: 12.5)).foregroundStyle(Color(white: 0.62))
-                }
-                .buttonStyle(HoverButtonStyle())
-                .help(showAllGradients ? "Show fewer gradients" : "Show all gradients")
-            }
-            .padding(.top, 8)
-            LazyVGrid(columns: grid, alignment: .leading, spacing: 10) {
-                ForEach(0..<(showAllGradients ? BackgroundPalette.count : 10), id: \.self) { i in
-                    swatch(selected: bg.isVisible && bg.fill == .gradient(i)) { Image(nsImage: BackgroundPalette.swatch(i)).resizable() } pick: { choose(.gradient(i)) }
-                        .help("Gradient background")
-                }
-            }
-            InspectorHeader("Images").padding(.top, 8)
-            LazyVGrid(columns: grid, alignment: .leading, spacing: 10) {
-                ForEach(BackgroundImages.presets, id: \.name) { preset in
-                    swatch(selected: bg.isVisible && bg.fill == .preset(preset.name)) {
-                        if let thumb = BackgroundImages.shared.presetThumbnail(preset.name) {
-                            Image(decorative: thumb, scale: 1).resizable().aspectRatio(contentMode: .fill)
-                        } else { Color.gray }
-                    } pick: { choose(.preset(preset.name)) }
-                    .help(preset.title)
-                }
-            }
-            InspectorHeader("Wallpapers").padding(.top, 8)
-            HStack(spacing: 10) {
-                swatch(selected: bg.isVisible && bg.fill == .wallpaper) {
-                    if wallpaperReady, let wp = BackgroundImages.shared.wallpaper { Image(decorative: wp, scale: 1).resizable().aspectRatio(contentMode: .fill) }
-                    else { Color.gray }
-                } pick: { choose(.wallpaper) }
-                .help("Your desktop wallpaper as the background")
-                if case .customImage(let path) = bg.fill, let image = NSImage(contentsOfFile: path) {
-                    swatch(selected: true) { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) } pick: {}
-                        .help("Your image (in use)")
-                }
-                Button(action: pickImage) {
-                    Image(systemName: "plus").font(.system(size: 14, weight: .medium)).foregroundStyle(Color(white: 0.8))
-                        .frame(width: 38, height: 38)
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [3, 3])).foregroundStyle(Color(white: 0.45)))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(HoverButtonStyle()).help("Choose your own image as the background")
-            }
-            InspectorHeader("Plain color").padding(.top, 8)
-            ForEach([BackgroundPalette.colorsDark, BackgroundPalette.colorsLight], id: \.self) { row in
-                HStack(spacing: 9) {
-                    ForEach(row, id: \.self) { hex in
-                        Button { choose(.color(hex)) } label: {
-                            Circle().fill(Color(nsColor: BackgroundPalette.nsColor(hex))).frame(width: 19, height: 19)
-                                .overlay(Circle().strokeBorder(bg.isVisible && bg.fill == .color(hex) ? W.blue : .clear, lineWidth: 2).padding(-3))
-                        }
-                        .buttonStyle(HoverButtonStyle(lift: 1.18))
-                        .help("Plain color background")
-                    }
-                }
-            }
-            Divider().overlay(W.line).padding(.vertical, 10)
-            InspectorHeader("Aspect Ratio")
-            Picker("", selection: $project.edit.background.ratio) {
-                ForEach(BackgroundStyle.Ratio.allCases) { Text($0.menuTitle).tag($0) }
-            }
-            .labelsHidden()
-            .help("Shape of the exported video (Auto keeps the video's own)")
-            InspectorHeader("Padding", percent: $project.edit.background.padding, range: 0...1).padding(.top, 10)
-            StepSlider(value: $project.edit.background.padding, range: 0...1, ticks: 7)
-                .help("Space between the video and the edge of the background")
-            InspectorHeader("Shadow", percent: $project.edit.background.shadow, range: 0...1, suffix: "").padding(.top, 10)
-            StepSlider(value: $project.edit.background.shadow, range: 0...1, ticks: 7).disabled(!bg.isVisible)
-                .help(bg.isVisible ? "Shadow under the video" : "Needs a background (add padding or pick one)")
-            InspectorHeader("Corner radius", percent: $project.edit.background.corners, range: 0...1, suffix: "").padding(.top, 10)
-            StepSlider(value: $project.edit.background.corners, range: 0...1, ticks: 7).disabled(!bg.isVisible)
-                .help(bg.isVisible ? "Rounds the video's corners" : "Needs a background (add padding or pick one)")
-        }
-        .task {
-            await BackgroundImages.shared.prepare()
-            wallpaperReady = BackgroundImages.shared.wallpaper != nil
-        }
-    }
-
-    /// The screenshot editor's presets, for the video too.
-    private var presetMenu: some View {
-        Menu {
-            if presets.isEmpty { Text("No presets yet") }
-            ForEach(Array(presets.enumerated()), id: \.offset) { i, preset in
-                Button(preset.name ?? "Preset \(i + 1)") { project.background = VideoBackground(preset: preset) }
-            }
-            Divider()
-            Button("Save Current Background as Preset…") {
-                BackgroundPresets.save(bg.preset)
-                presets = BackgroundStyle.presets
-            }
-            .disabled(!bg.isVisible)
-            if !presets.isEmpty {
-                Menu("Delete Preset") {
-                    ForEach(Array(presets.enumerated()), id: \.offset) { i, preset in
-                        Button(preset.name ?? "Preset \(i + 1)") {
-                            BackgroundPresets.confirmDelete(i)
-                            presets = BackgroundStyle.presets
-                        }
-                    }
-                }
-            }
-        } label: {
-            Text("Presets").font(.system(size: 12.5))
-        }
-        .menuStyle(.button)
-        .fixedSize()
-        .help("Apply, save or delete background presets (shared with the screenshot editor)")
-        .onAppear { presets = BackgroundStyle.presets }
-    }
-
-    private func swatch(selected: Bool, @ViewBuilder content: () -> some View, pick: @escaping () -> Void) -> some View {
-        Button(action: pick) {
-            content().frame(width: 38, height: 38).clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(selected ? W.blue : .clear, lineWidth: 2).padding(-3))
-        }
-        .buttonStyle(HoverButtonStyle(lift: 1.07))
-    }
-
-    /// Picking a fill shows the background: without padding there'd be nothing to see.
-    private func choose(_ fill: BackgroundStyle.Fill) {
-        project.background.fill = fill
-        if !project.background.isVisible { project.background.padding = 0.3 }
-    }
-
-    private func pickImage() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        if panel.runModal() == .OK, let url = panel.url { choose(.customImage(url.path)) }
+        }, subject: "video", allowsTransparent: false, emptyFill: bg.fill, showsPercent: true))
     }
 }
 

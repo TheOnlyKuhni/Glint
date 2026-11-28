@@ -48,7 +48,7 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
     fileprivate var modeBeforeCrop: AnnotateMode = .annotate
 
     /// Rail, its hairline, sidebar and its hairline: the room left of the canvas.
-    private static let railWidth: CGFloat = 52
+    private static let railWidth = EditorSidebar.railWidth
     private static let sidebarWidth: CGFloat = 272
     private static var sideWidth: CGFloat { railWidth + 1 + sidebarWidth + 1 }
 
