@@ -31,6 +31,13 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
     private var cropScrollObserver: NSObjectProtocol?
     /// Rotations/flips done during this crop session (Cancel undoes them).
     fileprivate var cropImageEdits = 0
+    /// Straighten turns this (the flattened screenshot); nil until needed, and after Rotate or Flip.
+    fileprivate var straightenSource: CGImage?
+    fileprivate var straightenPending = false
+    /// Resize: the flattened screenshot the new size is made from, and the preview's state.
+    fileprivate var resizeSource: CGImage?
+    fileprivate var resizePreviewPending = false
+    fileprivate var estimateGeneration = 0
     /// The mode rail's choice. Crop and Resize go back to the mode before them.
     let editorModel = AnnotateEditorModel()
     fileprivate var modeBeforeCrop: AnnotateMode = .annotate
@@ -551,7 +558,8 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
             copy: { [weak self] in self?.copy(nil) },
             dragFile: { [weak self] in self?.canvas.endTextEditing(); return self?.exportedFile() },
             prepareDrag: { [weak self] in self?.prepareExport() },
-            dropped: { [weak self] in self?.closeAfterDrop() }
+            dropped: { [weak self] in self?.closeAfterDrop() },
+            transform: { [weak self] in self?.transformImage($0) }
         )
     }
 
@@ -586,6 +594,13 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
     /// The canvas grew or shrank (padding, ratio, Grow Canvas…): at "fit" it fits again; otherwise the zoom stays and
     /// the image keeps its place on screen.
     private func canvasResized(imageOriginBefore before: CGPoint) {
+        // Resize's preview keeps the zoom, so the screenshot visibly gets smaller or bigger; only one that no longer
+        // fits the view is fitted again.
+        if doc.isResizing {
+            let size = doc.layout.canvasSize, m = scrollView.magnification, room = scrollView.frame.size
+            if size.width * m > room.width || size.height * m > room.height { zoomToFit() }
+            return
+        }
         guard !zoomIsFit, !doc.isCropping else { zoomToFit(); return }
         let after = doc.layout.imageOrigin, clip = scrollView.contentView
         var origin = clip.bounds.origin
@@ -630,14 +645,42 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     @objc func undo(_ sender: Any?) {
         canvas.endTextEditing()
+        // Resize shows its result live; Cancel takes it back.
+        if doc.isResizing { NSSound.beep(); return }
         if doc.undoManager.canUndo { doc.undoManager.undo() } else { NSSound.beep() }
     }
 
     @objc func redo(_ sender: Any?) {
+        if doc.isResizing { NSSound.beep(); return }
         if doc.undoManager.canRedo { doc.undoManager.redo() } else { NSSound.beep() }
     }
 
     @objc func delete(_ sender: Any?) { doc.deleteSelected() }
+
+    // MARK: Image menu
+
+    @objc func rotateRight(_ sender: Any?) { transformImage(.rotateRight) }
+    @objc func rotateLeft(_ sender: Any?) { transformImage(.rotateLeft) }
+    @objc func flipHorizontally(_ sender: Any?) { transformImage(.flipHorizontal) }
+    @objc func flipVertically(_ sender: Any?) { transformImage(.flipVertical) }
+
+    /// Rotate and Flip (bottom bar, Image menu): the screenshot turns right away, annotations included (they stay
+    /// editable); one undo step each. While cropping the frame turns along, and Cancel undoes them. Not while resizing.
+    func transformImage(_ t: ImageTransform) {
+        guard !doc.isResizing else { NSSound.beep(); return }
+        canvas.endTextEditing()
+        doc.transform(t)
+        if let state = crop {
+            cropImageEdits += 1
+            state.imageTransformed(t, newSize: doc.imageSize)
+            straightenSource = nil
+            cropLens?.image = nil
+            updateStraightenPreview()
+            layOutCropRoom()
+        } else {
+            DispatchQueue.main.async { self.zoomToFit() }
+        }
+    }
 
     // MARK: View menu
 
@@ -650,10 +693,12 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
         switch menuItem.action {
         case #selector(undo(_:)):
             menuItem.title = doc.undoManager.undoMenuItemTitle
-            return doc.undoManager.canUndo
+            return doc.undoManager.canUndo && !doc.isResizing
         case #selector(redo(_:)):
             menuItem.title = doc.undoManager.redoMenuItemTitle
-            return doc.undoManager.canRedo
+            return doc.undoManager.canRedo && !doc.isResizing
+        case #selector(rotateRight(_:)), #selector(rotateLeft(_:)), #selector(flipHorizontally(_:)), #selector(flipVertically(_:)):
+            return !doc.isResizing
         default:
             return true
         }
@@ -812,12 +857,15 @@ extension AnnotateWindowController {
             chooseImage: { [weak self] in self?.addImageFromFile(nil) },
             setCropRatio: { [weak self] ratio in self?.crop?.apply(ratio) },
             setCropFill: { [weak self] fill in
-                self?.crop?.fill = fill
+                // Crop's fill, or the room Resize › Canvas size adds.
+                (self?.crop ?? self?.resize)?.fill = fill
                 self?.updateCropFill()
             },
             customCropFill: { [weak self] in self?.cropCustomFill() },
-            rotate: { [weak self] in self?.transformCropImage(rotate: true) },
-            flip: { [weak self] in self?.transformCropImage(rotate: false) },
+            setPlatformSize: { [weak self] size in self?.crop?.apply(size); self?.updateCropRoom(growOnly: true) },
+            setCropFrame: { [weak self] x, y, w, h in self?.crop?.setFrame(x: x, y: y, width: w, height: h); self?.updateCropRoom(growOnly: true) },
+            trimToContent: { [weak self] in self?.trimToContent() },
+            setStraighten: { [weak self] degrees in self?.setStraighten(degrees) },
             cancelCrop: { [weak self] in self?.cancelCrop() },
             applyCrop: { [weak self] in self?.applyCrop() },
             cancelResize: { [weak self] in self?.cancelResize() },
@@ -873,6 +921,7 @@ extension AnnotateWindowController {
         doc.isCropping = true
         doc.backgroundBeforeCrop = doc.background
         cropImageEdits = 0
+        straightenSource = nil
         // Background mode would edit that room: it's left while cropping and comes back afterwards.
         modeBeforeCrop = editorModel.mode
         doc.isBackgroundPanelOpen = false
@@ -927,7 +976,7 @@ extension AnnotateWindowController {
             cropLens = lens
             return lens
         }()
-        if lens.image == nil { lens.image = doc.flattened() }
+        if lens.image == nil { lens.image = canvas.previewImage ?? doc.flattened() }
         lens.anchor = anchor
         let p = overlay.convert(pointer, to: host), area = scrollView.frame, side = CropLensView.side, gap: CGFloat = 30
         var origin = CGPoint(x: p.x + gap, y: p.y + gap)
@@ -951,14 +1000,63 @@ extension AnnotateWindowController {
         doc.selectedID = nil
         let state = CropState(imageSize: doc.imageSize)
         state.pixelScale = doc.scale
-        state.fill = .transparent  // the whole image: nothing to fill (and transparent captures stay so)
+        state.fill = .auto  // only fills room added in Canvas size: the screenshot's edge color
         resize = state
+        resizeSource = doc.flattened()
         modeBeforeResize = editorModel.mode
         doc.isResizing = true
         doc.toolsResting = true
         doc.isBackgroundPanelOpen = false
         editorModel.mode = .resize
         window?.makeFirstResponder(canvas)
+        observeResize(state)
+        estimateFileSize(resizeSource, current: true)
+    }
+
+    /// Every change in Resize shows on the canvas: the screenshot at its new size and look.
+    private func observeResize(_ state: CropState) {
+        withObservationTracking {
+            _ = state.outputScaleX; _ = state.outputScaleY; _ = state.padding; _ = state.resampling; _ = state.fill
+        } onChange: { [weak self, weak state] in
+            DispatchQueue.main.async {
+                guard let self, let state, self.resize === state else { return }
+                self.scheduleResizePreview()
+                self.observeResize(state)
+            }
+        }
+    }
+
+    private func scheduleResizePreview() {
+        guard !resizePreviewPending else { return }
+        resizePreviewPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.resizePreviewPending = false
+            self?.updateResizePreview()
+        }
+    }
+
+    /// Shows the result on the canvas at the zoom it had, so it visibly grows or shrinks.
+    private func updateResizePreview() {
+        guard let state = resize, let source = resizeSource else { return }
+        let result = state.resizeIsIdentity ? nil : state.renderResized(source)
+        doc.showPreview(result)
+        estimateFileSize(result ?? source, current: false)
+    }
+
+    /// The file size an image would have in the export format (on a background queue; only the latest one counts).
+    private func estimateFileSize(_ image: CGImage?, current: Bool) {
+        guard let image, let state = resize else { return }
+        estimateGeneration += 1
+        let generation = estimateGeneration, format = Defaults[Prefs.fileFormat], scale = doc.scale
+        if !current { state.newFileBytes = nil }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let bytes = ImageEncoder.data(for: image, format: format, scale: scale)?.count
+            DispatchQueue.main.async {
+                guard let self, let state = self.resize, let bytes else { return }
+                if current { state.currentFileBytes = bytes; if state.newFileBytes == nil, state.resizeIsIdentity { state.newFileBytes = bytes } }
+                else if generation == self.estimateGeneration { state.newFileBytes = bytes }
+            }
+        }
     }
 
     func cancelResize() { endResize(apply: false) }
@@ -966,11 +1064,16 @@ extension AnnotateWindowController {
 
     private func endResize(apply: Bool) {
         guard let state = resize else { return }
-        if apply, state.outputPixels != CGSize(width: (state.rect.width * state.pixelScale).rounded(), height: (state.rect.height * state.pixelScale).rounded()),
-           let flat = doc.flattened(), let result = state.render(flat, scale: doc.scale) {
-            doc.replaceImage(result, name: "Resize")
+        if apply, !state.resizeIsIdentity {
+            // The preview may still be on its way.
+            if resizePreviewPending || !doc.isShowingPreview { updateResizePreview() }
+            doc.keepPreview(name: "Resize")
+        } else {
+            doc.showPreview(nil)
         }
         resize = nil
+        resizeSource = nil
+        resizePreviewPending = false
         doc.isResizing = false
         editorModel.mode = modeBeforeResize
         doc.isBackgroundPanelOpen = modeBeforeResize == .background
@@ -985,13 +1088,16 @@ extension AnnotateWindowController {
 
     private func endCrop(apply: Bool) {
         guard let state = crop else { return }
-        if apply, let flat = doc.flattened(), let result = state.render(flat, scale: doc.scale) {
+        if apply, let flat = doc.flattened().flatMap({ CropState.straightened($0, degrees: state.straighten) }),
+           let result = state.render(flat, scale: doc.scale) {
             doc.replaceImage(result, name: "Crop")
             doc.cropRatio = (state.ratio, state.ratio == .customRatio ? state.typedRatio : nil)
         } else if !apply {
             for _ in 0..<cropImageEdits where doc.undoManager.canUndo { doc.undoManager.undo() }
         }
         cropImageEdits = 0
+        canvas.previewImage = nil
+        straightenSource = nil
         let restored = doc.backgroundBeforeCrop
         doc.isCropping = false
         doc.background = restored
@@ -1029,19 +1135,46 @@ extension AnnotateWindowController {
     }
 
     @objc private func cropFillColorChanged(_ sender: NSColorPanel) {
-        guard crop != nil else { return }
-        crop?.fill = .custom(AnnotationColor(sender.color).hex)
+        guard let state = crop ?? resize else { return }
+        state.fill = .custom(AnnotationColor(sender.color).hex)
         updateCropFill()
     }
 
-    /// Rotate and Flip turn the screenshot right away, annotations included (they stay editable). Each is an undo step; Cancel undoes them.
-    fileprivate func transformCropImage(rotate: Bool) {
+    /// Straighten: the canvas shows the screenshot turned (flattened, annotations included) as the slider moves;
+    /// renders are coalesced, so dragging stays smooth on big screenshots.
+    fileprivate func setStraighten(_ degrees: Double) {
         guard let state = crop else { return }
-        doc.transform(rotate: rotate)
+        let r = CropState.straightenRange
+        state.straighten = min(max((degrees * 10).rounded() / 10, r.lowerBound), r.upperBound)
         cropLens?.image = nil
-        cropImageEdits += 1
-        state.imageTransformed(rotated: rotate, newSize: doc.imageSize)
-        layOutCropRoom()
+        guard !straightenPending else { return }
+        straightenPending = true
+        DispatchQueue.main.async { [weak self] in
+            self?.straightenPending = false
+            self?.updateStraightenPreview()
+        }
+    }
+
+    fileprivate func updateStraightenPreview() {
+        guard let state = crop, state.straighten != 0 else { canvas.previewImage = nil; return }
+        if straightenSource == nil { straightenSource = doc.flattened() }
+        guard let source = straightenSource else { return }
+        canvas.previewImage = CropState.straightened(source, degrees: state.straighten)
+    }
+
+    /// Trim to Content: the frame moves in to what's inside a plain border (white margins, an empty window background).
+    fileprivate func trimToContent() {
+        guard let state = crop, let image = canvas.previewImage ?? doc.flattened() else { return }
+        guard let content = CropState.contentRect(of: image, scale: doc.scale) else {
+            NSSound.beep()
+            Toast.show(title: "Nothing to trim", detail: "There's no plain border around the content.")
+            return
+        }
+        state.platform = nil
+        state.ratio = .freeform
+        state.typedRatio = nil
+        state.rect = content
+        updateCropRoom(growOnly: true)
     }
 
     fileprivate func layOutCropRoom() {
@@ -1108,6 +1241,23 @@ extension AnnotateWindowController {
         cropZoom(fit, center: CGPoint(x: content.midX, y: content.midY))
     }
 }
+
+#if DEBUG
+extension AnnotateWindowController {
+    /// `glint://debug-editor?…` (DebugHooks): sets Crop and Resize values the sidebar's sliders would.
+    func debugApply(_ query: [String: String]) {
+        if let deg = query["straighten"].flatMap(Double.init) { setStraighten(deg) }
+        if let t = query["transform"] {
+            transformImage(["left": .rotateLeft, "h": .flipHorizontal, "v": .flipVertical][t] ?? .rotateRight)
+        }
+        if let state = resize {
+            if let f = query["scale"].flatMap(Double.init) { state.setScale(CGFloat(f)) }
+            if let p = query["pad"].flatMap(Double.init) { let v = CGFloat(p); state.padding = CropState.Padding(top: v, left: v, bottom: v, right: v) }
+            if query["sharp"] == "1" { state.resampling = .sharp }
+        }
+    }
+}
+#endif
 
 /// Shared look of the Annotate/crop toolbar controls.
 enum BarStyle {

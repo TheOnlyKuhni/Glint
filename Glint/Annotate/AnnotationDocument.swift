@@ -490,24 +490,23 @@ final class AnnotationDocument {
         selectedID = nil
     }
 
-    /// Rotate (90° clockwise) or mirror the screenshot; the annotations turn with it and stay editable. Undoable.
-    func transform(rotate: Bool) {
-        guard let image = CropState.transform(baseImage, rotate: rotate) else { return }
+    /// Turns or mirrors the screenshot; the annotations go along and stay editable. Undoable.
+    func transform(_ t: ImageTransform) {
+        guard let image = CropState.transform(baseImage, t) else { return }
         let old = imageSize
         let previous = (baseImage, imageSize, annotations, realBackground, isFlipped)
-        undoManager.registerUndo(withTarget: self) { doc in doc.restoreImage(previous, name: rotate ? "Rotate" : "Flip") }
-        if !rotate { isFlipped.toggle() }
-        undoManager.setActionName(rotate ? "Rotate" : "Flip")
-        let moved = annotations.map { transformed($0, rotate: rotate, in: old) }
+        undoManager.registerUndo(withTarget: self) { doc in doc.restoreImage(previous, name: t.title) }
+        if t == .flipHorizontal { isFlipped.toggle() }
+        undoManager.setActionName(t.title)
+        let moved = annotations.map { transformed($0, t, in: old) }
         setImage(image)
         annotations = moved
     }
 
-    /// Where an annotation goes when the screenshot (`size`) turns 90° clockwise or is mirrored left–right.
-    /// Shapes and lines follow exactly; text, counters and added images keep their upright look and move with
-    /// their center.
-    private func transformed(_ a: Annotation, rotate: Bool, in size: CGSize) -> Annotation {
-        func f(_ p: CGPoint) -> CGPoint { rotate ? CGPoint(x: size.height - p.y, y: p.x) : CGPoint(x: size.width - p.x, y: p.y) }
+    /// Where an annotation goes when the screenshot (`size`) turns or is mirrored. Shapes and lines follow exactly;
+    /// text, counters and added images keep their upright look and move with their center.
+    private func transformed(_ a: Annotation, _ t: ImageTransform, in size: CGSize) -> Annotation {
+        func f(_ p: CGPoint) -> CGPoint { t.map(p, in: size) }
         var b = a
         switch a.kind {
         case .text, .counter, .image:
@@ -534,14 +533,41 @@ final class AnnotationDocument {
     var cropRatio: (ratio: CropState.Ratio, typed: CGSize?)?
     private var realBackground: BackgroundStyle? { isCropping ? backgroundBeforeCrop : background }
 
-    private func setImage(_ image: CGImage) {
+    private func setImage(_ image: CGImage, detectsText: Bool = true) {
         baseImage = image
         imageSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         effects = RedactEffects(base: image, scale: scale)
         textLines = []
         isDirty = true
-        detectText()
+        if detectsText { detectText() }
     }
+
+    /// Resize's live preview: the screenshot as it would be (annotations flattened into it), shown at its new size
+    /// until Resize keeps it or Cancel brings the original back. Not an undo step; nil = the original.
+    func showPreview(_ image: CGImage?) {
+        if let image {
+            if beforePreview == nil { beforePreview = (baseImage, annotations, isDirty) }
+            setImage(image, detectsText: false)
+            annotations = []
+            selectedID = nil
+        } else if let before = beforePreview {
+            beforePreview = nil
+            setImage(before.image, detectsText: true)
+            annotations = before.annotations
+            isDirty = before.dirty
+        }
+    }
+
+    /// Keeps the preview as one undo step.
+    func keepPreview(name: String) {
+        guard beforePreview != nil else { return }
+        let result = baseImage
+        showPreview(nil)
+        replaceImage(result, name: name)
+    }
+
+    var isShowingPreview: Bool { beforePreview != nil }
+    private var beforePreview: (image: CGImage, annotations: [Annotation], dirty: Bool)?
 
     /// The screenshot with annotations (no background), at full resolution.
     func flattened() -> CGImage? {

@@ -24,6 +24,8 @@ struct AnnotateBottomBar: View {
         var prepareDrag: () -> Void
         /// The dragged image was dropped somewhere: editing is over.
         var dropped: () -> Void
+        /// Rotate or Flip the whole screenshot.
+        var transform: (ImageTransform) -> Void
     }
 
     let model: AnnotateBottomBarModel
@@ -72,6 +74,10 @@ struct AnnotateBottomBar: View {
                 .help(model.locksCanvas ? "Lock Canvas is on: drawing over an object draws, it never picks the object up (use Select to move objects). Click to unlock."
                                         : "Lock Canvas is off: starting a drawing on an object selects and moves it instead. Click to lock.")
 
+                // The whole screenshot turns or mirrors (annotations go along): canvas-wide too, in every mode.
+                RotateFlipButtons(doc: doc, transform: actions.transform)
+                    .padding(.leading, 6)
+
                 Spacer()
 
                 HStack(spacing: 8) {
@@ -101,6 +107,41 @@ struct AnnotateBottomBar: View {
             Rectangle().fill(Color(white: 0x30 / 255.0)).frame(height: 1)
         }
         .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Rotate (⌥-click: to the left) and the Flip menu, side by side. Off while resizing (Resize shows its result live).
+private struct RotateFlipButtons: View {
+    let doc: AnnotationDocument
+    let transform: (ImageTransform) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button {
+                transform(NSEvent.modifierFlags.contains(.option) ? .rotateLeft : .rotateRight)
+            } label: {
+                Image(systemName: "rotate.right").font(.system(size: 13, weight: .semibold)).frame(width: 22)
+            }
+            .buttonStyle(BarButtonStyle())
+            .help("Rotate 90° to the right (⌥-click: to the left). Annotations turn along.")
+
+            Menu {
+                Button { transform(.flipHorizontal) } label: { Label("Flip Horizontally", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") }
+                Button { transform(.flipVertical) } label: { Label("Flip Vertically", systemImage: "arrow.up.and.down.righttriangle.up.righttriangle.down") }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.left.and.right.righttriangle.left.righttriangle.right").font(.system(size: 13, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                }
+            }
+            .menuIndicator(.hidden)
+            .menuStyle(.button)
+            .buttonStyle(BarButtonStyle())
+            .fixedSize()
+            .help("Flip: mirror the screenshot left to right or top to bottom. Annotations go along.")
+        }
+        .disabled(doc.isResizing)
+        .opacity(doc.isResizing ? 0.45 : 1)
     }
 }
 
