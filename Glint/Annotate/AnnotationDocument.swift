@@ -247,10 +247,17 @@ final class AnnotationDocument {
     func detectText() {
         let image = baseImage, scale = scale
         Task {
-            // The accurate recognizer: links need every character right.
-            async let recognized = TextRecognizer.recognize(image, scale: scale)
+            // The capture's stored text when there is one; otherwise the accurate recognizer (links need every
+            // character right), and the result is kept with the capture for next time.
+            let file = textFile, size = imageSize
+            let stored = file.flatMap { HistoryStore.shared.ocrLines(for: $0, size: size) }
             async let codes = TextRecognizer.barcodes(image)
-            let (lines, payloads) = await (recognized, codes)
+            let lines: [TextRecognizer.Line]
+            if let stored { lines = stored } else {
+                lines = await TextRecognizer.recognize(image, scale: scale)
+                if let file { HistoryStore.shared.setOCR(lines, size: size, for: file) }
+            }
+            let payloads = await codes
             guard image === baseImage else { return }  // cropped meanwhile: that image's own detection follows
             textLines = lines.map(\.rect)
             textWordLines = lines.sorted { abs($0.rect.midY - $1.rect.midY) > min($0.rect.height, $1.rect.height) / 2 ? $0.rect.midY < $1.rect.midY : $0.rect.minX < $1.rect.minX }
@@ -264,13 +271,19 @@ final class AnnotationDocument {
         textLines.filter { $0.insetBy(dx: -4, dy: -3).contains(p) }.min { $0.height < $1.height }
     }
 
-    init(image: CGImage, scale: CGFloat, fileName: String) {
+    /// `textFile`: the history capture this image is, whose stored text recognition is used (and filled in when
+    /// it's missing) instead of reading the text again.
+    init(image: CGImage, scale: CGFloat, fileName: String, textFile: URL? = nil) {
         baseImage = image
         self.scale = max(scale, 1)
         imageSize = CGSize(width: CGFloat(image.width) / self.scale, height: CGFloat(image.height) / self.scale)
         self.fileName = fileName
+        self.textFile = textFile
         detectText()
     }
+
+    /// The history file the (unedited) screenshot is; forgotten once the image changes (a crop, a resize).
+    @ObservationIgnored private var textFile: URL?
 
     var selected: Annotation? {
         get { annotations.first { $0.id == selectedID } }
@@ -569,6 +582,7 @@ final class AnnotationDocument {
     private var realBackground: BackgroundStyle? { isCropping ? backgroundBeforeCrop : background }
 
     private func setImage(_ image: CGImage, detectsText: Bool = true) {
+        textFile = nil
         baseImage = image
         imageSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         effects = RedactEffects(base: image, scale: scale)

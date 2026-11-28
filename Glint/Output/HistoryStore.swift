@@ -90,6 +90,40 @@ final class HistoryStore {
         updateMetadata(of: file) { $0.text = text }
     }
 
+    /// The text recognition's full result (lines and words with their boxes), kept beside the capture so the editor
+    /// doesn't read the text again. Boxes are stored as fractions of the image (any scale fits).
+    private struct StoredOCR: Codable {
+        struct Box: Codable { var x, y, w, h: CGFloat }
+        struct Word: Codable { var text: String; var box: Box; var start: Int; var end: Int }
+        struct Line: Codable { var text: String; var box: Box; var words: [Word] }
+        var lines: [Line]
+    }
+    private static let ocrName = ".glint-ocr.json"
+
+    /// The stored lines for a capture, in the points of an image `size` big; nil when there's none.
+    func ocrLines(for file: URL, size: CGSize) -> [TextRecognizer.Line]? {
+        guard let folder = historyFolder(of: file),
+              let data = try? Data(contentsOf: folder.appendingPathComponent(Self.ocrName)),
+              let stored = try? JSONDecoder().decode(StoredOCR.self, from: data) else { return nil }
+        func rect(_ b: StoredOCR.Box) -> CGRect { CGRect(x: b.x * size.width, y: b.y * size.height, width: b.w * size.width, height: b.h * size.height) }
+        return stored.lines.map { line in
+            TextRecognizer.Line(text: line.text, rect: rect(line.box), words: line.words.map {
+                TextRecognizer.Word(text: $0.text, rect: rect($0.box), start: $0.start, end: $0.end, lineText: line.text)
+            })
+        }
+    }
+
+    /// Keeps a capture's lines (in the points of an image `size` big) and its plain text.
+    func setOCR(_ lines: [TextRecognizer.Line], size: CGSize, for file: URL) {
+        guard let folder = historyFolder(of: file), size.width > 0, size.height > 0 else { return }
+        func box(_ r: CGRect) -> StoredOCR.Box { StoredOCR.Box(x: r.minX / size.width, y: r.minY / size.height, w: r.width / size.width, h: r.height / size.height) }
+        let stored = StoredOCR(lines: lines.map { line in
+            StoredOCR.Line(text: line.text, box: box(line.rect), words: line.words.map { StoredOCR.Word(text: $0.text, box: box($0.rect), start: $0.start, end: $0.end) })
+        })
+        if let data = try? JSONEncoder().encode(stored) { try? data.write(to: folder.appendingPathComponent(Self.ocrName)) }
+        setText(TextRecognizer.text(from: lines, keepLineBreaks: true), for: file)
+    }
+
     private func updateMetadata(of file: URL, _ change: (inout Metadata) -> Void) {
         guard let folder = historyFolder(of: file) else { return }
         var meta = metadata(in: folder) ?? Metadata()
@@ -178,6 +212,6 @@ final class TextIndexer {
             return
         }
         let lines = await TextRecognizer.recognize(image, scale: 1)
-        HistoryStore.shared.setText(TextRecognizer.text(from: lines, keepLineBreaks: true), for: file)
+        HistoryStore.shared.setOCR(lines, size: CGSize(width: image.width, height: image.height), for: file)
     }
 }

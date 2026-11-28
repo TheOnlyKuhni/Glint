@@ -55,8 +55,8 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
     // MARK: Opening
 
     @discardableResult
-    static func open(image: CGImage, scale: CGFloat, name: String) -> AnnotateWindowController {
-        let controller = AnnotateWindowController(document: AnnotationDocument(image: image, scale: scale, fileName: name))
+    static func open(image: CGImage, scale: CGFloat, name: String, textFile: URL? = nil) -> AnnotateWindowController {
+        let controller = AnnotateWindowController(document: AnnotationDocument(image: image, scale: scale, fileName: name, textFile: textFile))
         open.append(controller)
         DockPresence.windowWillOpen()
         NSApp.bringToFront()
@@ -86,7 +86,8 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
             controller.doc.background = style
             controller.doc.markSaved()
         } else {
-            controller = open(image: item.image, scale: item.scale, name: name)
+            // The capture as it is: its text recognition is kept with it in the history.
+            controller = open(image: item.image, scale: item.scale, name: name, textFile: item.fileURL)
         }
         controller.sourceItem = item
         controller.onFinish = { QuickAccessManager.shared.show($0) }
@@ -103,7 +104,7 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
             controller.doc.restore(saved.edit)
             return controller
         }
-        return open(image: file.image, scale: file.scale, name: name)
+        return open(image: file.image, scale: file.scale, name: name, textFile: url)
     }
 
     static func openFromPanel() {
