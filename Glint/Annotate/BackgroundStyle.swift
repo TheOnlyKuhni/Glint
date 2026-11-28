@@ -3,7 +3,7 @@ import CoreImage
 
 /// Backdrop behind a screenshot (the Annotate "Background" tool and the automatic background preset).
 struct BackgroundStyle: Codable, Equatable {
-    enum Fill: Codable, Equatable {
+    nonisolated enum Fill: Codable, Equatable {
         case gradient(Int)
         case wallpaper
         case customImage(String)
@@ -12,7 +12,7 @@ struct BackgroundStyle: Codable, Equatable {
         case transparent
     }
 
-    enum Ratio: String, Codable, CaseIterable, Identifiable {
+    nonisolated enum Ratio: String, Codable, CaseIterable, Identifiable {
         // Landscape, then portrait. The raw values are saved, so existing ones never change.
         case auto, square, r4x3, r3x2, r16x9, r16x10, r191x1, r4x5, r3x4, r2x3, r9x16
         var id: String { rawValue }
@@ -130,7 +130,7 @@ struct BackgroundStyle: Codable, Equatable {
 }
 
 /// Glint's gradient and color swatches (its own set).
-enum BackgroundPalette {
+nonisolated enum BackgroundPalette {
     static let linear: [[UInt32]] = [
         [0x1E3C72, 0xF7B267], [0xFF61D2, 0x6A82FB, 0x2BD2FF], [0xFC466B, 0x3F5EFB, 0xFDBB2D],
         [0xF5576C, 0x8E44AD], [0x667EEA, 0x9F7AEA], [0x0F2C67, 0x3A7BD5], [0x43E3B0, 0x2AA8A0], [0xFFB199, 0xFF6A6A],
@@ -501,7 +501,7 @@ extension BackgroundStyle {
 /// so dragging sliders doesn't redo large full-resolution blurs on every frame.
 /// The Background shadow: two soft black layers, a tight one and a wide one, both shifted down (fitted to a
 /// reference look at slider 25/50/100% on a 1200×800pt card). They grow faster than the slider, so the values are interpolated between the measured steps. Points.
-enum BackgroundShadow {
+nonisolated enum BackgroundShadow {
     struct Layer { let opacity: CGFloat; let sigma: CGFloat; let offset: CGFloat }
 
     private static let steps: [(CGFloat, Layer, Layer)] = [
@@ -559,7 +559,7 @@ enum SoftShape {
 }
 
 /// Where the common aspect ratios are used on social media, shown next to them in the ratio menus and tooltips.
-enum SocialRatio {
+nonisolated enum SocialRatio {
     static func hint(_ ratio: String) -> String? {
         switch ratio.replacingOccurrences(of: " ", with: "") {
         case "1:1": "Instagram, Facebook, LinkedIn posts"

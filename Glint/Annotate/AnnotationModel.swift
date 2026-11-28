@@ -244,7 +244,7 @@ struct Annotation: Identifiable, Equatable, Codable {
 }
 
 /// Colors from the palette, stored as Display P3 hex.
-struct AnnotationColor: Equatable, Hashable, Codable {
+nonisolated struct AnnotationColor: Equatable, Hashable, Codable {
     var hex: UInt32
 
     static let palette: [AnnotationColor] = [0x000000, 0xE5484A, 0xF09235, 0xFAE24C, 0x70D363, 0x66CCC1, 0x3478F6, 0x8254F6, 0xEA456D, 0xFFFFFF]

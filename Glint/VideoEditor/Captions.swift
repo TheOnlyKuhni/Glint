@@ -5,7 +5,7 @@ import CoreText
 // MARK: - Model
 
 /// One spoken word, in source seconds.
-struct CaptionWord: Hashable, Codable, Sendable {
+nonisolated struct CaptionWord: Hashable, Codable, Sendable {
     var text: String
     var start: Double
     var end: Double
@@ -13,7 +13,7 @@ struct CaptionWord: Hashable, Codable, Sendable {
 
 /// A caption: a phrase or sentence with its words, in source seconds (cuts and trims hide what they remove, like the
 /// Studio Mode events).
-struct Caption: Hashable, Identifiable, Codable, Sendable {
+nonisolated struct Caption: Hashable, Identifiable, Codable, Sendable {
     var id = UUID()
     var words: [CaptionWord]
     /// Where the speech put it (source seconds), so a moved caption can go back; nil for ones added by hand.

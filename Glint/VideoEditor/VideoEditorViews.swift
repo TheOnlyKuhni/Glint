@@ -419,7 +419,7 @@ struct LengthPicker: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             InspectorHeader("Length", seconds: Binding(get: { length }, set: set), range: 0.3...3600)
-            ChoiceButtons(titles: Self.presets.map(Self.title), selected: Self.presets.firstIndex { abs($0 - length) < 0.05 } ?? -1,
+            ChoiceButtons(titles: Self.presets.map { Self.title($0) }, selected: Self.presets.firstIndex { abs($0 - length) < 0.05 } ?? -1,
                           helps: Self.presets.map { "Make it \(Self.title($0)) long (it grows to the right, then to the left; never past the next one or the end)" }) {
                 set(Self.presets[$0])
             }

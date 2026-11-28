@@ -64,7 +64,7 @@ enum CaptureOutput {
         item.windowImage = windowImage
         item.windowOnWallpaper = windowOnWallpaper
         item.windowPadding = windowPadding
-        item.screenRect = screenRect.map(Geometry.appKitRect(fromCG:))
+        item.screenRect = screenRect.map { Geometry.appKitRect(fromCG: $0) }
         HistoryStore.shared.lastCapture = item
         SoundPlayer.playShutter()
         CLIReply.delivered(url)

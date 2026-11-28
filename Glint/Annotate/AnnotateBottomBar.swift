@@ -155,7 +155,7 @@ private struct LinksList: View {
                 Text(links.count == 1 ? "1 Link" : "\(links.count) Links").font(.system(size: 13, weight: .semibold))
                 Spacer()
                 if links.count > 1 {
-                    Button("Copy All") { copy(links.map(Self.display).joined(separator: "\n")) }
+                    Button("Copy All") { copy(links.map { Self.display($0) }.joined(separator: "\n")) }
                         .controlSize(.small)
                 }
             }

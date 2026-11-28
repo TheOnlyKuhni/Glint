@@ -88,7 +88,7 @@ final class ToolPickerHostingView: NSHostingView<ToolPicker> {
         tooltipBounds = bounds
         removeAllToolTips()
         for tool in AnnotateTool.allCases {
-            addToolTip(CGRect(x: ToolPicker.offset(of: tool), y: 0, width: ToolPicker.cellWidth, height: bounds.height), owner: ToolHint(tool: tool), userData: nil)
+            _ = addToolTip(CGRect(x: ToolPicker.offset(of: tool), y: 0, width: ToolPicker.cellWidth, height: bounds.height), owner: ToolHint(tool: tool), userData: nil)
         }
     }
 

@@ -1,13 +1,13 @@
 import SwiftUI
 
 /// A typed UserDefaults key with its default value.
-struct Pref<Value> {
+nonisolated struct Pref<Value> {
     let key: String
     let defaultValue: Value
 }
 
 /// Typed access to preferences from non-SwiftUI code: `Defaults[Prefs.playSounds]`.
-enum Defaults {
+nonisolated enum Defaults {
     static subscript<V>(_ pref: Pref<V>) -> V {
         get { UserDefaults.standard.object(forKey: pref.key) as? V ?? pref.defaultValue }
         set { UserDefaults.standard.set(newValue, forKey: pref.key) }
@@ -29,7 +29,7 @@ extension AppStorage {
     }
 }
 
-enum Prefs {
+nonisolated enum Prefs {
     // MARK: General
     static let launchAtLogin = Pref(key: "launchAtLogin", defaultValue: false)
     static let showMenuBarIcon = Pref(key: "showMenuBarIcon", defaultValue: true)

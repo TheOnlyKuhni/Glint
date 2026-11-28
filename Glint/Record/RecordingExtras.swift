@@ -37,9 +37,12 @@ enum AudioMixdown {
 
         await withTaskGroup(of: Void.self) { group in
             for (input, source, label) in [(videoIn, videoOut as AVAssetReaderOutput, "video"), (audioIn, audioOut, "audio")] {
+                // Each pair is used from its own queue only.
+                let box = UncheckedBox((input, source))
                 group.addTask {
                     await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-                        input.requestMediaDataWhenReady(on: DispatchQueue(label: "com.philippk.glint.mixdown.\(label)")) {
+                        box.value.0.requestMediaDataWhenReady(on: DispatchQueue(label: "com.philippk.glint.mixdown.\(label)")) {
+                            let (input, source) = box.value
                             while input.isReadyForMoreMediaData {
                                 guard let buffer = source.copyNextSampleBuffer() else {
                                     input.markAsFinished()

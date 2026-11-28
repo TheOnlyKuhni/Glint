@@ -183,10 +183,11 @@ final class ScrollingRun {
         fadeOut(autoScrollPanel)
         fadeOut(sideToggle)
         let scale = screen.backingScaleFactor
-        scrollTimer = Self.autoScrollTimer(area: rect, horizontal: model.horizontal) { [weak self] inside in
+        let owner = Weak(self)
+        scrollTimer = Self.autoScrollTimer(area: rect, horizontal: model.horizontal) { inside in
             Task { @MainActor in
-                self?.pointerInside(inside)
-                if inside { self?.stitcher.scrolled(61 * scale) }  // one step: 61pt forward
+                owner.value?.pointerInside(inside)
+                if inside { owner.value?.stitcher.scrolled(61 * scale) }  // one step: 61pt forward
             }
         }
     }

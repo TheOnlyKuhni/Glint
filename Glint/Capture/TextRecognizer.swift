@@ -1,6 +1,6 @@
 import SwiftUI
 import AppKit
-import Vision
+@preconcurrency import Vision
 import os
 
 /// On-device text recognition (Vision) for Capture Text and the text-aware highlighter.
@@ -174,7 +174,7 @@ enum TextCapture {
         // "Detect links": a link in the recognized text gets the same Open button as a QR code's.
         let textLink = code.isEmpty && Defaults[Prefs.ocrDetectLinks] ? Self.firstLink(in: text) : nil
         Toast.show(title: title, detail: code.isEmpty ? text : code, scannedCode: !code.isEmpty,
-                   link: payloads.lazy.compactMap(Self.link).first ?? textLink)
+                   link: payloads.lazy.compactMap { Self.link($0) }.first ?? textLink)
     }
 
     /// Every web and mail link in recognized lines and code contents (codes first, then reading order), once each.
@@ -210,7 +210,7 @@ enum TextCapture {
     }
 
     /// A web link in a code's content ("https://…", or "www.…").
-    private static func link(_ payload: String) -> URL? {
+    nonisolated private static func link(_ payload: String) -> URL? {
         let s = payload.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.lowercased().hasPrefix("www.") { return URL(string: "https://" + s) }
         guard let url = URL(string: s), let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil

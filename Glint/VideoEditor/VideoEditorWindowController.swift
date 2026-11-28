@@ -598,7 +598,7 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
         saving = true
         player.pause()
         state.isPlaying = false
-        let project = project, target = sourceFile
+        let project = project
         let progress = window.map { SavingSheet.show(on: $0) }
         Task {
             defer {

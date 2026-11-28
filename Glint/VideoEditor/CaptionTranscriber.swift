@@ -53,8 +53,9 @@ final class CaptionGenerator: ObservableObject {
                 let locale = Locale(identifier: language)
                 let captions: [Caption]
                 if #available(macOS 26, *) {
-                    captions = try await CaptionTranscriber.transcribe(audio, locale: locale) { [weak self] p in
-                        Task { @MainActor in self?.phase = p }
+                    let owner = Weak(self)
+                    captions = try await CaptionTranscriber.transcribe(audio, locale: locale) { p in
+                        Task { @MainActor in owner.value?.phase = p }
                     }
                 } else {
                     phase = .transcribing

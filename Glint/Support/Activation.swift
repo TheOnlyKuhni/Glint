@@ -104,3 +104,10 @@ enum DockPresence {
         return window.isVisible || window.isMiniaturized || CaptureHistory.shared.isHiding(window)
     }
 }
+
+/// A weak reference that can travel into `@Sendable` closures (a `[weak self]` capture is a var there, which Swift 6
+/// rejects). Read `value` on the owner's actor.
+nonisolated final class Weak<T: AnyObject>: @unchecked Sendable {
+    weak var value: T?
+    init(_ value: T) { self.value = value }
+}

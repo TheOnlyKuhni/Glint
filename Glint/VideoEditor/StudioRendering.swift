@@ -36,7 +36,7 @@ enum RippleColor: String, Codable, CaseIterable {
 }
 
 /// Where keystrokes or the camera sit in the video.
-enum OverlayCorner: String, Codable, CaseIterable {
+nonisolated enum OverlayCorner: String, Codable, CaseIterable {
     case topLeft, topRight, bottomLeft, bottom, bottomRight
     var title: String {
         switch self {
@@ -153,7 +153,7 @@ struct KeystrokeSettings: Equatable, Codable {
 
 /// Split screen (Studio Mode, for vertical social videos and the like): the camera takes one side of the frame and
 /// the screen recording the rest. The frame is the Background's canvas (its ratio, e.g. 9:16).
-struct CameraSplit: Equatable, Codable {
+nonisolated struct CameraSplit: Equatable, Codable {
     enum Side: String, Codable, CaseIterable {
         case top, bottom, left, right
         var title: String { rawValue.capitalized }
@@ -188,7 +188,7 @@ struct CameraSplit: Equatable, Codable {
     var barsColor: UInt32 = 0x111111
 }
 
-extension CameraSplit {
+nonisolated extension CameraSplit {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self), d = CameraSplit()
         self.init(side: c.value(.side, or: d.side), size: c.value(.size, or: d.size), screen: c.value(.screen, or: d.screen),
@@ -211,7 +211,7 @@ struct CameraSettings: Equatable, Codable {
     var split = CameraSplit()
 }
 
-extension KeyedDecodingContainer {
+nonisolated extension KeyedDecodingContainer {
     /// The value, or `fallback` when it's missing (edits saved by older versions) or unreadable.
     func value<T: Decodable>(_ key: Key, or fallback: T) -> T { ((try? decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback }
 }
@@ -1083,7 +1083,8 @@ nonisolated final class GlintCompositionInstruction: NSObject, AVVideoCompositio
     let timeRange: CMTimeRange
     let enablePostProcessing = false
     let containsTweening = true
-    let requiredSourceTrackIDs: [NSValue]?
+    /// Set once in `init` and only read afterwards (NSValue isn't marked Sendable).
+    nonisolated(unsafe) let requiredSourceTrackIDs: [NSValue]?
     let passthroughTrackID = kCMPersistentTrackID_Invalid
     let renderer: VideoFrameRenderer
     let screenTrack: CMPersistentTrackID
@@ -1108,7 +1109,8 @@ nonisolated final class GlintVideoCompositor: NSObject, AVVideoCompositing {
     let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA]]
 
     private let lastScreenLock = NSLock()
-    private var lastScreen: CVPixelBuffer?
+    /// Only touched while holding `lastScreenLock`.
+    nonisolated(unsafe) private var lastScreen: CVPixelBuffer?
 
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 

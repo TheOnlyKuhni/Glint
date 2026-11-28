@@ -12,7 +12,7 @@ struct VideoClip: Equatable, Identifiable, Codable {
 
 /// A zoom on the output timeline (seconds): it eases in, holds `scale` around `center` (0…1, top-left origin) and
 /// eases out again before `end`. `follow` (Studio Mode recordings): it looks where the cursor is instead.
-struct VideoZoom: Equatable, Identifiable, Codable {
+nonisolated struct VideoZoom: Equatable, Identifiable, Codable {
     var id = UUID()
     var start: Double
     var end: Double
@@ -21,7 +21,7 @@ struct VideoZoom: Equatable, Identifiable, Codable {
     var follow = false
 }
 
-extension VideoZoom {
+nonisolated extension VideoZoom {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(id: c.value(.id, or: UUID()), start: try c.decode(Double.self, forKey: .start), end: try c.decode(Double.self, forKey: .end),
@@ -33,7 +33,7 @@ extension VideoZoom {
 /// resized (its own size, shape and corner) or hidden. Outside camera actions the Camera section's settings (the
 /// defaults) apply; the camera blends into an action and back out of it. Clicking the camera while recording makes
 /// full-size ones.
-struct CameraLayout: Equatable, Identifiable, Codable {
+nonisolated struct CameraLayout: Equatable, Identifiable, Codable {
     enum Kind: String, Codable, CaseIterable {
         case full, bubble, split, hidden
         var title: String {
@@ -63,7 +63,7 @@ struct CameraLayout: Equatable, Identifiable, Codable {
     var title: String { kind.title }
 }
 
-extension CameraLayout {
+nonisolated extension CameraLayout {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self), d = CameraLayout(start: 0, end: 0)
         self.init(id: c.value(.id, or: UUID()), start: try c.decode(Double.self, forKey: .start), end: try c.decode(Double.self, forKey: .end),
@@ -73,7 +73,7 @@ extension CameraLayout {
 }
 
 /// The Background section: the screenshot editor's fills around the video, with padding, shadow and corners.
-struct VideoBackground: Equatable, Codable {
+nonisolated struct VideoBackground: Equatable, Codable {
     var fill: BackgroundStyle.Fill = .gradient(0)
     /// 0…1 = 0…25% of the video's shorter side on every side.
     var padding: Double = 0

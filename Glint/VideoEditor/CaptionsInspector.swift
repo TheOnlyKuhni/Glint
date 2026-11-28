@@ -342,7 +342,7 @@ private struct CaptionRow: View {
                     if let output { actions.seek(output) }
                     state.selectedCaption = caption.id
                 } label: {
-                    Text(output.map(Self.stamp) ?? "cut out").font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                    Text(output.map { Self.stamp($0) } ?? "cut out").font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                         .foregroundStyle(output == nil ? Color(white: 0.4) : W.blue)
                 }
                 .buttonStyle(.plain)

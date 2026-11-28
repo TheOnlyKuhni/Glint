@@ -160,6 +160,24 @@ enum ImageProcessing {
 }
 
 extension CaptureItem {
+    /// A movie's first frame and its length. AVFoundation only answers these asynchronously now; its loading runs on
+    /// its own queues, so waiting here (as the old synchronous calls did) can't block it.
+    nonisolated private static func moviePoster(_ url: URL) -> (CGImage?, Double) {
+        let result = UncheckedBox(Locked<(CGImage?, Double)>((nil, 0)))
+        let done = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) {
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            let image = try? await generator.image(at: .zero).image
+            let seconds = (try? await asset.load(.duration))?.seconds ?? 0
+            result.value.set((image, seconds))
+            done.signal()
+        }
+        done.wait()
+        return result.value.get()
+    }
+
     /// A movie or GIF: its first frame as the image, plus the duration.
     static func loadRecording(_ url: URL, date: Date? = nil) -> CaptureItem? {
         let created = date ?? (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
@@ -174,15 +192,20 @@ extension CaptureItem {
                 duration += (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
             }
         } else {
-            let asset = AVURLAsset(url: url)
-            let generator = AVAssetImageGenerator(asset: asset)
-            generator.appliesPreferredTrackTransform = true
-            poster = try? generator.copyCGImage(at: .zero, actualTime: nil)
-            duration = asset.duration.seconds
+            (poster, duration) = moviePoster(url)
         }
         guard let poster else { return nil }
         let item = CaptureItem(image: poster, scale: 1, date: created, fileURL: url, kind: .recording)
         item.duration = duration.isFinite ? duration : nil
         return item
     }
+}
+
+/// A value behind a lock, for handing a result from one thread to another.
+nonisolated final class Locked<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: T
+    init(_ value: T) { stored = value }
+    func set(_ value: T) { lock.lock(); stored = value; lock.unlock() }
+    func get() -> T { lock.lock(); defer { lock.unlock() }; return stored }
 }

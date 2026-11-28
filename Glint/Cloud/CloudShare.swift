@@ -95,8 +95,8 @@ final class CloudShare {
         if showsProgress { Toast.showUpload(of: file) }
         Task {
             do {
-                let result = try await GlintCloud.upload(file) { [weak self] fraction in
-                    if case .uploading = self?.states[file] { self?.states[file] = .uploading(fraction) }
+                let result = try await GlintCloud.upload(file) { fraction in
+                    if case .uploading = self.states[file] { self.states[file] = .uploading(fraction) }
                 }
                 let link = CloudLink(id: result.id, url: result.url, fileURL: result.fileURL, uploaded: Date(), expires: result.expiresAt,
                                      name: file.lastPathComponent)

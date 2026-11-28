@@ -126,9 +126,9 @@ enum VideoExporter {
         let box = UncheckedBox((output, input))
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             let queue = DispatchQueue(label: "com.philippk.glint.export.\(label)")
-            let (output, input) = box.value
             var finished = false
-            input.requestMediaDataWhenReady(on: queue) {
+            box.value.1.requestMediaDataWhenReady(on: queue) {
+                let (output, input) = box.value
                 while input.isReadyForMoreMediaData, !finished {
                     if let sample = output.copyNextSampleBuffer() {
                         time(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
@@ -147,7 +147,7 @@ enum VideoExporter {
 }
 
 /// Moves AVFoundation objects into the export's tasks (they're used from one queue at a time).
-private struct UncheckedBox<T>: @unchecked Sendable {
+nonisolated struct UncheckedBox<T>: @unchecked Sendable {
     let value: T
     init(_ value: T) { self.value = value }
 }
