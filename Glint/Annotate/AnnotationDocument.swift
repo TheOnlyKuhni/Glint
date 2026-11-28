@@ -8,7 +8,7 @@ final class AnnotationDocument {
     /// Size in points (pixels / scale).
     private(set) var imageSize: CGSize
     let scale: CGFloat
-    /// Name used for "Save as…" and drag & drop.
+    /// Name used for Export and drag & drop.
     var fileName: String
 
     var annotations: [Annotation] = [] { didSet { isDirty = true; if !isInteracting { updateExpansion() } } }
@@ -162,7 +162,7 @@ final class AnnotationDocument {
     @ObservationIgnored private(set) lazy var effects = RedactEffects(base: baseImage, scale: scale)
     /// Crop mode is active (the toolbar and canvas switch to crop controls).
     var isCropping = false { didSet { updateExpansion() } }
-    /// Resize mode is open (the tools rest; Save as… and Done wait for Resize or Cancel).
+    /// Resize mode is open (the tools rest; Export and Done wait for Resize or Cancel).
     var isResizing = false
 
     // Per-tool options (toolbar menus).

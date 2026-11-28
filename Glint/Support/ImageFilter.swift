@@ -144,6 +144,14 @@ nonisolated struct ImageFilter: Codable, Equatable, Sendable {
         strengthBase = adjustments
     }
 
+    /// A saved preset's values: the preset they match (or Custom), at 100% strength.
+    mutating func apply(_ values: Adjustments) {
+        adjustments = values
+        settle()
+        strength = 1
+        strengthBase = values
+    }
+
     /// Strength: the values from when it was last at 100%, scaled.
     mutating func setStrength(_ k: Double) {
         strength = k

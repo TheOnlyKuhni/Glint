@@ -294,7 +294,7 @@ private struct Check: View {
     let help: String
     var body: some View {
         Toggle(isOn: $isOn) { Text(title).font(.system(size: 13)).foregroundStyle(.white) }
-            .toggleStyle(.checkbox)
+            .toggleStyle(BlueSwitch())
             .help(help)
     }
 }

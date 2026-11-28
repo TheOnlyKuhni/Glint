@@ -522,7 +522,7 @@ struct AnnotateOptionsPanel: View {
             Toggle(isOn: Binding(get: { doc.redactTextOnly }, set: actions.setRedactTextOnly)) {
                 Text("Text only").font(.system(size: 13.5)).foregroundStyle(.white)
             }
-            .toggleStyle(.checkbox)
+            .toggleStyle(BlueSwitch())
             .help("Covers only the text found inside the box; the rest stays visible. With no text found, the whole box is covered.")
         }
     }
@@ -548,7 +548,7 @@ struct AnnotateOptionsPanel: View {
             Toggle(isOn: Binding(get: { doc.spotlightKeepsAnnotations }, set: actions.setSpotlightKeepsAnnotations)) {
                 Text("Exclude annotations").font(.system(size: 12.5)).foregroundStyle(.white)
             }
-            .toggleStyle(.checkbox)
+            .toggleStyle(BlueSwitch())
             .help("Arrows, text and other annotations outside the spotlight keep their brightness")
             let soft = Binding(get: { Double(doc.spotlightSoftness) }, set: { actions.setSpotlightSoftness(CGFloat($0)) })
             InspectorHeader("Soft edge", percent: soft, range: 0...1).padding(.top, 6)
@@ -644,12 +644,12 @@ struct AnnotateOptionsPanel: View {
             Toggle(isOn: Binding(get: { doc.magnifierIncludesAnnotations }, set: { on in actions.setMagnifier { $0.magnifierIncludesAnnotations = on } })) {
                 Text("Include annotations").font(.system(size: 12.5)).foregroundStyle(.white)
             }
-            .toggleStyle(.checkbox)
+            .toggleStyle(BlueSwitch())
             .help("Arrows, text and other annotations under the area are enlarged too")
             Toggle(isOn: Binding(get: { doc.magnifierSmooth }, set: { on in actions.setMagnifier { $0.magnifierSmooth = on } })) {
                 Text("Smooth").font(.system(size: 12.5)).foregroundStyle(.white)
             }
-            .toggleStyle(.checkbox)
+            .toggleStyle(BlueSwitch())
             .help("Smooth scaling for photos. Off: every pixel stays sharp, best for text and interfaces.")
         }
     }

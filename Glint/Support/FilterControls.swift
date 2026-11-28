@@ -11,6 +11,9 @@ struct FilterControls: View {
     let scopeHelps: [String]
     @State private var previews: [ImageFilter.Preset: CGImage] = [:]
     @State private var showsAdjust = false
+    /// The saved presets, read live: saving or deleting one in either editor shows in the other at once.
+    @AppStorage(FilterPresets.key) private var savedData = Data()
+    private var saved: [FilterPresets.Saved] { (try? JSONDecoder().decode([FilterPresets.Saved].self, from: savedData)) ?? [] }
 
     private static let blue = Color(.displayP3, red: 0x34 / 255.0, green: 0x78 / 255.0, blue: 0xF6 / 255.0)
     private static let box = Color(red: 0x2A / 255.0, green: 0x2A / 255.0, blue: 0x2A / 255.0)
@@ -18,6 +21,12 @@ struct FilterControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
+            // None and the saved presets side by side, like Background.
+            HStack(spacing: 8) {
+                noneButton
+                SidebarMenu(title: "Presets", help: "Apply, save or delete filter presets (shared by both editors)") { presetMenu }
+                    .frame(width: 104)
+            }
             VStack(alignment: .leading, spacing: 8) {
                 EditorSubheading("Scope")
                 ChoiceButtons(titles: ["Capture", "Everything"], selected: filter.scope == .content ? 0 : 1, helps: scopeHelps) {
@@ -25,9 +34,9 @@ struct FilterControls: View {
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                EditorSubheading("Presets")
+                EditorSubheading("Looks")
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
-                    ForEach(ImageFilter.Preset.allCases, id: \.self) { preset in tile(preset) }
+                    ForEach(ImageFilter.Preset.allCases.filter { $0 != .none }, id: \.self) { preset in tile(preset) }
                 }
             }
             if filter.preset != .none {
@@ -84,6 +93,39 @@ struct FilterControls: View {
         }
         .buttonStyle(HoverButtonStyle())
         .help(preset == .custom ? "Your own adjustments, starting from the current look" : preset == .none ? "No filter" : "\(preset.title) filter")
+    }
+
+    private var noneButton: some View {
+        Button { filter.pick(.none) } label: {
+            Text("None").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 30)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Self.box))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(filter.preset == .none ? Self.blue : .clear, lineWidth: 2))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(HoverButtonStyle())
+        .help("No filter")
+    }
+
+    @ViewBuilder private var presetMenu: some View {
+        let saved = saved
+        if saved.isEmpty { Text("No presets yet") }
+        ForEach(Array(saved.enumerated()), id: \.offset) { _, preset in
+            Button(preset.name) {
+                var next = filter
+                next.apply(preset.adjustments)
+                next.scope = preset.scope
+                filter = next
+            }
+        }
+        Divider()
+        Button("Save Current Filter as Preset…") { FilterPresets.save(filter) }.disabled(filter.isIdentity)
+        if !saved.isEmpty {
+            Menu("Delete Preset") {
+                ForEach(Array(saved.enumerated()), id: \.offset) { i, preset in
+                    Button(preset.name) { FilterPresets.confirmDelete(i) }
+                }
+            }
+        }
     }
 
     /// Light, Color and Effects, like a photo editor's basic adjustments.
@@ -207,5 +249,51 @@ private struct FilterSlider: View {
             }
             StepSlider(value: Binding(get: { value }, set: { value = abs($0 - neutral) < 0.02 ? neutral : $0 }), range: range, ticks: 5)
         }
+    }
+}
+
+/// Saving and deleting filter presets. The screenshot and video editors share one list.
+enum FilterPresets {
+    static let key = "filter.presets"
+
+    struct Saved: Codable {
+        var name: String
+        var adjustments: ImageFilter.Adjustments
+        var scope: ImageFilter.Scope
+    }
+
+    static var all: [Saved] {
+        get { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Saved].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key) }
+    }
+
+    /// Asks for a name, then saves `filter`'s look and scope.
+    static func save(_ filter: ImageFilter) {
+        let number = all.count + 1
+        let alert = NSAlert()
+        alert.messageText = "Save Preset"
+        alert.informativeText = "Name this filter preset."
+        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = filter.preset == .custom ? "Preset \(number)" : "\(filter.preset.title) \(number)"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        all.append(Saved(name: name.isEmpty ? "Preset \(number)" : name, adjustments: filter.adjustments, scope: filter.scope))
+    }
+
+    static func confirmDelete(_ index: Int) {
+        var list = all
+        guard list.indices.contains(index) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Delete “\(list[index].name)”?"
+        alert.informativeText = "This preset will be removed. This can't be undone."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        list.remove(at: index)
+        all = list
     }
 }

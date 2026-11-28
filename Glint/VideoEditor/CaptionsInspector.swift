@@ -79,7 +79,7 @@ struct CaptionsInspector: View {
             }
             if audioTracks > 1 {
                 Toggle(isOn: $microphoneOnly) { Text("Microphone only").font(.system(size: 12.5)).foregroundStyle(.white) }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(BlueSwitch())
                     .help("Transcribe only your voice, not sound from other apps (the recording kept them on separate tracks)")
             }
             switch generator.phase {
@@ -203,7 +203,7 @@ struct CaptionsInspector: View {
                 Toggle(isOn: style.highlightWord) {
                     Text(s.mode == .phrases ? "Highlight the spoken word" : "Highlight the newest word").font(.system(size: 12.5)).foregroundStyle(.white)
                 }
-                .toggleStyle(.checkbox)
+                .toggleStyle(BlueSwitch())
                 Spacer()
                 if s.highlightWord { ColorWell(hex: style.highlightColor, help: "Highlight color") }
             }

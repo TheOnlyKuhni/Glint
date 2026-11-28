@@ -74,7 +74,7 @@ enum OptionGlyph {
     }
 }
 
-/// The head bars' buttons (Save as…, Done, Save, Export, Share): the bottom bar's capsules, blue when prominent.
+/// The head bars' buttons (Export, Done, Save, Share): the bottom bar's capsules, blue when prominent.
 struct BarTextButtonStyle: ButtonStyle {
     let prominent: Bool
     func makeBody(configuration: Configuration) -> some View { BarButtonBody(configuration: configuration, isOn: prominent, horizontalPadding: 14) }

@@ -83,7 +83,9 @@ struct BackgroundControls: View {
     @State private var showAllGradients = false
     @State private var showAllImages = false
     @State private var wallpaperLoaded = false
-    @State private var presets = BackgroundStyle.presets
+    /// The saved presets, read live: saving or deleting one in either editor shows in the other at once.
+    @AppStorage("background.presets") private var presetsData = Data()
+    private var presets: [BackgroundStyle] { (try? JSONDecoder().decode([BackgroundStyle].self, from: presetsData)) ?? [] }
     @State private var showWallpapers = false
     @State private var customPaths: [String] = UserDefaults.standard.stringArray(forKey: "background.customImages") ?? []
     private let images = BackgroundImages.shared
@@ -374,7 +376,7 @@ struct BackgroundControls: View {
                             Toggle(r.menuTitle, isOn: Binding(get: { ratio.wrappedValue == r }, set: { if $0 { ratio.wrappedValue = r } }))
                         }
                     }
-                    Toggle("Auto-balance", isOn: binding(\.autoBalance)).toggleStyle(.checkbox).font(.system(size: 12.5))
+                    Toggle("Auto-balance", isOn: binding(\.autoBalance)).toggleStyle(BlueSwitch()).font(.system(size: 12.5))
                         .disabled(target.isWindowCapture)
                         .help("The screenshot's edge color fades into the background around it")
                         .padding(.top, 4)
@@ -445,14 +447,12 @@ struct BackgroundControls: View {
 
     private func confirmDelete(_ index: Int) {
         BackgroundPresets.confirmDelete(index)
-        presets = BackgroundStyle.presets
     }
 
     /// "+": asks for a name, then saves the current background as a preset.
     private func savePreset() {
         guard let bg = target.style else { return }
         BackgroundPresets.save(bg)
-        presets = BackgroundStyle.presets
     }
 
     /// "+" → Choose Image…: any picture file.

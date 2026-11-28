@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The screenshot editor: the drawing tools, Share, Save as… and Done in the head bar (under the title bar and any
+/// The screenshot editor: the drawing tools, Share, Export and Done in the head bar (under the title bar and any
 /// tabs); on the left the mode rail (Annotate,
 /// Background, Add Image, Crop, Resize) and the sidebar with the mode's settings; the zoomable canvas; the bottom
 /// action bar. Dark, in the video editor's design language.
@@ -204,7 +204,7 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
         NotificationCenter.default.addObserver(self, selector: #selector(magnificationChanged),
                                                name: NSScrollView.didEndLiveMagnifyNotification, object: scrollView)
 
-        // The title bar's band, then the head bar: tools over the workspace's middle, Share / Save as… / Done right.
+        // The title bar's band, then the head bar: tools over the workspace's middle, Share / Export / Done right.
         let band = EditorHeadBar.titleBand()
         let tools = ToolPickerHostingView(rootView: ToolPicker(doc: doc, onSelect: { [weak self] tool in
             self?.pickTool(tool)
@@ -1456,7 +1456,7 @@ struct CropRatioField: View {
     }
 }
 
-/// Share, Save as… and Done in the head bar: off (dimmed) while cropping, like the tools.
+/// Share, Export and Done in the head bar: off (dimmed) while cropping, like the tools.
 struct AnnotateHeadButtons: View {
     let doc: AnnotationDocument
     let share: (NSView) -> Void
@@ -1468,14 +1468,14 @@ struct AnnotateHeadButtons: View {
             HeadShareButton(help: "Share", action: share)
                 .disabled(doc.isCropping || doc.isResizing)
                 .opacity(doc.isCropping || doc.isResizing ? 0.45 : 1)
-            CropAwareBarButton(doc: doc, title: "Save as...", tip: "Save as... Choose export location and file name", prominent: false, action: saveAs)
+            CropAwareBarButton(doc: doc, title: "Export", tip: "Export: choose where to save it and its file name", prominent: false, action: saveAs)
             CropAwareBarButton(doc: doc, title: "Done", tip: "Finish editing and show it in Quick Access", prominent: true, action: done)
         }
         .fixedSize()
     }
 }
 
-/// Save as… / Done: off (dimmed) while cropping, like the tools.
+/// Export / Done: off (dimmed) while cropping, like the tools.
 struct CropAwareBarButton: View {
     let doc: AnnotationDocument
     let title: String
