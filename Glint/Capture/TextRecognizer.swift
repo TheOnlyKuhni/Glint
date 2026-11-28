@@ -225,11 +225,23 @@ enum Toast {
 
     /// `scannedCode` adds the QR badge beside the toast; `link` adds an Open button (and keeps the toast longer).
     static func show(title: String, detail: String, scannedCode: Bool = false, link: URL? = nil) {
+        let view = ToastView(title: title, detail: detail, scannedCode: scannedCode, link: link) { hide() }
+        present(view, interactive: link != nil, hideAfter: link == nil ? 2.4 : 5)
+    }
+
+    /// A Glint Cloud upload in progress: stays until the next toast replaces it ("Link copied") or `dismiss()`.
+    static func showUpload(of file: URL) {
+        present(UploadToastView(file: file), interactive: false, hideAfter: nil)
+    }
+
+    /// Hides the toast on screen, if any.
+    static func dismiss() { hide() }
+
+    private static func present(_ content: some View, interactive: Bool, hideAfter delay: TimeInterval?) {
         panel?.orderOut(nil)
+        panel = nil
         guard let screen = NSScreen.withMouse else { return }
-        let view = NSHostingView(rootView: ToastView(title: title, detail: detail, scannedCode: scannedCode, link: link) {
-            hide()
-        })
+        let view = NSHostingView(rootView: content)
         let size = view.fittingSize
         // 16pt below the menu bar; the view has 12pt of shadow room around the card.
         let frame = CGRect(x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.maxY - size.height - 4,
@@ -240,17 +252,18 @@ enum Toast {
         panel.backgroundColor = .clear
         // The badge and card draw their own shadows (the panel's would wrap both as one shape).
         panel.hasShadow = false
-        panel.ignoresMouseEvents = link == nil
+        panel.ignoresMouseEvents = !interactive
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel.contentView = view
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         self.panel = panel
         NSAnimationContext.runAnimationGroup { $0.duration = 0.2; panel.animator().alphaValue = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (link == nil ? 2.4 : 5)) { [weak panel] in
+        guard let delay else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak panel] in
             guard let panel, panel === self.panel else { return }
             // Stays while the pointer is on it (to reach Open).
-            if link != nil, panel.frame.contains(NSEvent.mouseLocation) {
+            if interactive, panel.frame.contains(NSEvent.mouseLocation) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if panel === self.panel { hide() } }
                 return
             }
@@ -315,6 +328,36 @@ private struct ToastView: View {
         .onAppear {
             withAnimation(.spring(response: 0.3, dampingFraction: 0.6).delay(0.12)) { badgeShown = true }
         }
+    }
+}
+
+/// "Uploading…" with the file's name and a progress bar that follows `CloudShare` (it fills as the upload goes).
+private struct UploadToastView: View {
+    let file: URL
+
+    var body: some View {
+        let fraction: Double = if case .uploading(let f) = CloudShare.shared.states[file] { f } else { 1 }
+        HStack(spacing: 12) {
+            Image(systemName: "icloud.and.arrow.up").font(.system(size: 18, weight: .medium)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Uploading to Glint Cloud").font(.system(size: 13, weight: .semibold))
+                    Spacer(minLength: 12)
+                    Text("\(Int((fraction * 100).rounded()))%").font(.system(size: 12)).monospacedDigit().foregroundStyle(.secondary)
+                }
+                ProgressView(value: fraction).progressViewStyle(.linear).tint(.white).controlSize(.small)
+                    .animation(.easeOut(duration: 0.2), value: fraction)
+                Text(file.lastPathComponent).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            .frame(width: 280, alignment: .leading)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 11)
+        .frame(minHeight: 56)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+        .padding(12)
+        .environment(\.colorScheme, .dark)
     }
 }
 
