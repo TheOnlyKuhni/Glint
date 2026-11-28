@@ -103,6 +103,10 @@ enum HistoryFilter: CaseIterable {
 final class HistoryModel: ObservableObject {
     @Published var entries: [HistoryStore.Entry]
     @Published var filter: HistoryFilter = .all
+    /// Search: captures whose text, file name or app has every word typed.
+    @Published var query = "" { didSet { if query != oldValue { selected = visible.first?.fileURL } } }
+    /// Bumped to put the keyboard in the search field (typing while the history is open starts a search).
+    @Published var searchFocus = 0
     @Published var selected: URL?
     /// ⌘-clicked captures: dragged out (and restored with Return) together.
     @Published var marked: Set<URL> = []
@@ -125,12 +129,30 @@ final class HistoryModel: ObservableObject {
     }
     var actions: HistoryActions?
 
+    private var indexed: NSObjectProtocol?
+
     init() {
         entries = HistoryStore.shared.entries()
         selected = entries.first?.fileURL
+        // Text read in the meantime is searchable right away.
+        indexed = NotificationCenter.default.addObserver(forName: TextIndexer.didIndex, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reload() }
+        }
     }
 
+    deinit { if let indexed { NotificationCenter.default.removeObserver(indexed) } }
+
     var visible: [HistoryStore.Entry] {
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return byKind }
+        return byKind.filter { entry in
+            let haystack = [entry.text ?? "", entry.fileURL.deletingPathExtension().lastPathComponent,
+                            entry.sourceApp.flatMap { HistoryItem.appName(for: $0) } ?? ""].joined(separator: "\n").lowercased()
+            return words.allSatisfy { haystack.contains($0) }
+        }
+    }
+
+    private var byKind: [HistoryStore.Entry] {
         switch filter {
         case .all: entries
         case .screenshots: entries.filter { !$0.isVideo && !$0.isGIF }
@@ -381,7 +403,15 @@ final class HistoryWindow: NSPanel, QLPreviewPanelDataSource, NSDraggingSource {
         case 51, 117: if let entry { model.actions?.delete(entry, in: model) }
         case 8 where cmd: if let entry { model.actions?.copy(entry) }
         case 14 where cmd: if let entry { model.actions?.annotate(entry) }
-        default: super.keyDown(with: event)
+        case 3 where cmd: model.searchFocus += 1
+        default:
+            // Typing starts a search.
+            if !cmd, let chars = event.characters, chars.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.union(.punctuationCharacters).contains($0) }) {
+                model.query += chars
+                model.searchFocus += 1
+            } else {
+                super.keyDown(with: event)
+            }
         }
     }
 
@@ -447,6 +477,7 @@ struct HistoryPanel: View {
             .frame(height: 22)
             .padding(.top, 15)
             HStack {
+                HistorySearchField(model: model).padding(.leading, 20).padding(.top, 15)
                 Spacer()
                 MoreButton(model: model).padding(.trailing, 20).padding(.top, 15)
             }
@@ -457,7 +488,7 @@ struct HistoryPanel: View {
     @ViewBuilder private var strip: some View {
         let entries = model.visible
         if entries.isEmpty {
-            Text(model.entries.isEmpty ? "No captures yet" : "Nothing here yet")
+            Text(model.entries.isEmpty ? "No captures yet" : model.query.isEmpty ? "Nothing here yet" : "No captures with “\(model.query)”")
                 .font(.system(size: 15))
                 .foregroundStyle(Color.white.opacity(0.45))
                 .frame(maxWidth: .infinity)
@@ -479,6 +510,41 @@ struct HistoryPanel: View {
                     withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(url) }
                 }
             }
+        }
+    }
+}
+
+/// Search: a capsule like the tabs, top left. Return opens the selected capture, Esc clears the search.
+private struct HistorySearchField: View {
+    @ObservedObject var model: HistoryModel
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(Color.white.opacity(0.7))
+            TextField("", text: $model.query, prompt: Text("Search text").foregroundStyle(Color.white.opacity(0.45)))
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .foregroundStyle(.white)
+                .focused($focused)
+                .onSubmit { if let entry = model.selectedEntry { model.actions?.restore(entry, keepOpen: true) } }
+                .onExitCommand { if model.query.isEmpty { CaptureHistory.shared.close() } else { model.query = "" } }
+            if !model.query.isEmpty {
+                Button { model.query = "" } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(Color.white.opacity(0.6))
+                }
+                .buttonStyle(.plain)
+                .help("Clear the search")
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(width: 190, height: 22)
+        .background(Capsule().fill(Color.white.opacity(focused ? 0.16 : 0.1)))
+        .help("Find captures by the text in them, their name or the app (⌘F)")
+        .onChange(of: model.searchFocus) { _, _ in
+            focused = true
+            // Typed before the field had the keyboard: the cursor goes after it.
+            DispatchQueue.main.async { NSApp.keyWindow?.fieldEditor(false, for: nil)?.moveToEndOfDocument(nil) }
         }
     }
 }
@@ -680,6 +746,16 @@ struct HistoryItem: View {
         icons[bundleID] = icon
         return icon
     }
+
+    /// The app's name (search finds captures by it).
+    static func appName(for bundleID: String) -> String? {
+        if let cached = appNames[bundleID] { return cached }
+        let name = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID).map { FileManager.default.displayName(atPath: $0.path) }
+            .map { $0.hasSuffix(".app") ? String($0.dropLast(4)) : $0 }
+        appNames[bundleID] = name
+        return name
+    }
+    private static var appNames: [String: String] = [:]
 
     /// A recording's length: the movie's duration, or the sum of a GIF's frame delays.
     static func duration(_ url: URL, gif: Bool) async -> Double? {

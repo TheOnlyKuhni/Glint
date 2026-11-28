@@ -24,6 +24,8 @@ final class HistoryStore {
         var isProject = false
         /// Its Glint Cloud link, as last recorded (may have expired).
         var cloud: CloudLink?
+        /// The text in it (screenshots; read by `TextIndexer`), nil until read.
+        var text: String?
         var id: URL { fileURL }
         var isVideo: Bool { ["mp4", "mov", "m4v"].contains(fileURL.pathExtension.lowercased()) }
         var isGIF: Bool { fileURL.pathExtension.lowercased() == "gif" }
@@ -33,6 +35,7 @@ final class HistoryStore {
     private struct Metadata: Codable {
         var sourceApp: String?
         var cloud: CloudLink?
+        var text: String?
     }
     private static let metadataName = ".glint.json"
 
@@ -42,6 +45,8 @@ final class HistoryStore {
         if let sourceApp, let data = try? Self.encoder.encode(Metadata(sourceApp: sourceApp)) {
             try? data.write(to: folder.appendingPathComponent(Self.metadataName))
         }
+        // Its text is read once the file is written.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { TextIndexer.shared.run() }
         return folder.appendingPathComponent(name).appendingPathExtension(ext)
     }
 
@@ -73,9 +78,22 @@ final class HistoryStore {
     }
 
     func setCloudLink(_ link: CloudLink?, for file: URL) {
+        updateMetadata(of: file) { $0.cloud = link }
+    }
+
+    /// The text found in a capture (nil for files outside the history or not read yet).
+    func text(for file: URL) -> String? {
+        historyFolder(of: file).flatMap { metadata(in: $0)?.text }
+    }
+
+    func setText(_ text: String, for file: URL) {
+        updateMetadata(of: file) { $0.text = text }
+    }
+
+    private func updateMetadata(of file: URL, _ change: (inout Metadata) -> Void) {
         guard let folder = historyFolder(of: file) else { return }
         var meta = metadata(in: folder) ?? Metadata()
-        meta.cloud = link
+        change(&meta)
         if let data = try? Self.encoder.encode(meta) { try? data.write(to: folder.appendingPathComponent(Self.metadataName)) }
     }
 
@@ -90,7 +108,7 @@ final class HistoryStore {
             let date = (try? folder.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
             let meta = metadata(in: folder)
             let isProject = fm.fileExists(atPath: StudioRecording.folder(for: file).appendingPathComponent("studio.json").path)
-            return Entry(fileURL: file, date: date, sourceApp: meta?.sourceApp, isProject: isProject, cloud: meta?.cloud)
+            return Entry(fileURL: file, date: date, sourceApp: meta?.sourceApp, isProject: isProject, cloud: meta?.cloud, text: meta?.text)
         }
         .sorted { $0.date > $1.date }
     }
@@ -124,5 +142,42 @@ final class HistoryStore {
         }
         let oldTrash = directory.deletingLastPathComponent().appendingPathComponent("Trash", isDirectory: true)
         if FileManager.default.fileExists(atPath: oldTrash.path) { try? FileManager.default.removeItem(at: oldTrash) }
+    }
+}
+
+/// Reads the text in every screenshot of the history, in the background, one after another: new captures a moment
+/// after they're saved, older ones once (on launch). Capture History and Glint Cloud search it.
+final class TextIndexer {
+    static let shared = TextIndexer()
+    private var running = false
+    private var again = false
+
+    func run() {
+        guard !running else { again = true; return }
+        running = true
+        Task {
+            repeat {
+                again = false
+                for entry in HistoryStore.shared.entries() where entry.text == nil && !entry.isVideo && !entry.isGIF {
+                    await index(entry.fileURL)
+                }
+            } while again
+            running = false
+            NotificationCenter.default.post(name: Self.didIndex, object: nil)
+        }
+    }
+
+    static let didIndex = Notification.Name("GlintTextIndexed")
+
+    /// Reads one file's text and keeps it with the capture ("" when there is none, so it isn't read again).
+    private func index(_ file: URL) async {
+        let age = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate).map { -$0.timeIntervalSinceNow } ?? 0
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            // Still being written: next time. Unreadable for a while: nothing to find.
+            if age > 30 { HistoryStore.shared.setText("", for: file) }
+            return
+        }
+        let lines = await TextRecognizer.recognize(image, scale: 1)
+        HistoryStore.shared.setText(TextRecognizer.text(from: lines, keepLineBreaks: true), for: file)
     }
 }

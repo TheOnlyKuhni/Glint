@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ShortcutManager.shared.onTrigger = { action in AppRouter.perform(action) }
         ShortcutManager.shared.start()
         HistoryStore.shared.prune()
+        // The text of screenshots captured before (or while Glint wasn't running), for searching.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { TextIndexer.shared.run() }
         // Glint can run for weeks: "Keep history" can't wait for the next launch.
         Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
             MainActor.assumeIsolated { HistoryStore.shared.prune() }
