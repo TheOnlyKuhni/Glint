@@ -20,7 +20,8 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
   recovery key gets the account back if every device is lost; "Glint Cloud Library" in the menu bar opens it signed in
 - Who can see each upload: anyone with the link, only me, people with a password, or invited people (each invite
   link works in one browser and can be revoked). Set it with the lock button in Settings › Cloud, Who Can See… in
-  Capture History or in the web library; new uploads can start as "Only me"
+  Capture History (also by clicking an upload's cloud badge) or in the web library's menu; new uploads can start as
+  "Only me" or with a password of your choice
 - Share pages have a Report form; reports reach the owner as a push notification with Take Down buttons
 - Capture History: drag a capture straight out into another app; ⌘-click marks several to drag (or restore with Return)
   at once

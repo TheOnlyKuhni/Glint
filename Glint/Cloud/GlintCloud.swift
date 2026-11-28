@@ -92,7 +92,14 @@ enum GlintCloud {
         }
         let name = file.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "capture"
         var headers = ["X-Glint-Filename": name, "X-Glint-Scale": String(scale(of: file))]
-        if Defaults[Prefs.cloudDefaultVisibility] == .onlyMe { headers["X-Glint-Visibility"] = "private" }
+        switch Defaults[Prefs.cloudDefaultVisibility] {
+        case .onlyMe: headers["X-Glint-Visibility"] = "private"
+        case .password:
+            // Without a usable password the service makes the upload private, never public.
+            headers["X-Glint-Visibility"] = "password"
+            headers["X-Glint-Password"] = defaultPassword?.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        case .everyone, .invite: break
+        }
         let data = try await send(path: "v1/uploads", method: "POST", headers: headers, file: file, progress: progress)
         return try decode(Uploaded.self, from: data)
     }
@@ -253,6 +260,12 @@ enum GlintCloud {
     /// Forgets this Mac's install tokens (Uninstall Glint). Uploads stay until they expire.
     static func forgetTokens() { Keychain.deleteAll() }
 
+    /// The password new uploads get when "New uploads can be seen by" is People with a password. Kept in the Keychain.
+    static var defaultPassword: String? {
+        get { Keychain.secret(account: "default-password") }
+        set { Keychain.setSecret(newValue, account: "default-password") }
+    }
+
     // MARK: Plumbing
 
     /// Sends an authorized request (registering first when needed) and returns the body of a successful answer.
@@ -361,6 +374,25 @@ private enum Keychain {
         var result: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
         return String(data: data, encoding: .utf8)
+    }
+
+    /// Other secrets of Glint Cloud (the default password), under the same service as the tokens.
+    static func secret(account: String) -> String? {
+        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account,
+                                      kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func setSecret(_ value: String?, account: String) {
+        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account]
+        SecItemDelete(query as CFDictionary)
+        guard let value, !value.isEmpty else { return }
+        var item = query
+        item[kSecValueData] = Data(value.utf8)
+        item[kSecAttrLabel] = "Glint Cloud password for new uploads"
+        SecItemAdd(item as CFDictionary, nil)
     }
 
     static func deleteAll() {
