@@ -69,6 +69,7 @@ struct BackgroundPanel: View {
                 .padding(.top, 4)
                 VStack(alignment: .leading, spacing: 14) {
                     gradientSection
+                    imageSection
                     wallpaperSection.id(wallpaperLoaded)
                     colorSection
                 }
@@ -147,6 +148,21 @@ struct BackgroundPanel: View {
         }
     }
 
+    /// The images that ship with Glint.
+    private var imageSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("Images")
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(38), spacing: 9), count: 5), alignment: .leading, spacing: 10) {
+                ForEach(BackgroundImages.presets, id: \.name) { preset in
+                    Swatch(selected: doc.background?.fill == .preset(preset.name)) {
+                        imageFill(images.presetThumbnail(preset.name))
+                    } action: { select(.preset(preset.name)) }
+                    .help(preset.title)
+                }
+            }
+        }
+    }
+
     private var wallpaperSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle("Wallpapers")
@@ -172,6 +188,7 @@ struct BackgroundPanel: View {
                 .popover(isPresented: $showWallpapers, arrowEdge: .trailing) { wallpaperPicker }
             }
             if isImageFill {
+                // Also for the Images row above (the blur belongs to whichever image is in use).
                 // How blurred the wallpaper or image is (its brightness is the Brightness slider).
                 HStack(spacing: 8) {
                     Text("Blur").font(.system(size: 12.5)).foregroundStyle(Color(white: 0.62)).frame(width: 34, alignment: .leading)
@@ -208,7 +225,7 @@ struct BackgroundPanel: View {
 
     private var isImageFill: Bool {
         switch doc.background?.fill {
-        case .wallpaper, .customImage, .blurred: true
+        case .wallpaper, .customImage, .preset, .blurred: true
         default: false
         }
     }

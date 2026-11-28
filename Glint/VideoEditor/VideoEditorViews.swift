@@ -758,6 +758,17 @@ private struct VideoBackgroundInspector: View {
                         .help("Gradient background")
                 }
             }
+            InspectorHeader("Images").padding(.top, 8)
+            LazyVGrid(columns: grid, alignment: .leading, spacing: 10) {
+                ForEach(BackgroundImages.presets, id: \.name) { preset in
+                    swatch(selected: bg.isVisible && bg.fill == .preset(preset.name)) {
+                        if let thumb = BackgroundImages.shared.presetThumbnail(preset.name) {
+                            Image(decorative: thumb, scale: 1).resizable().aspectRatio(contentMode: .fill)
+                        } else { Color.gray }
+                    } pick: { choose(.preset(preset.name)) }
+                    .help(preset.title)
+                }
+            }
             InspectorHeader("Wallpapers").padding(.top, 8)
             HStack(spacing: 10) {
                 swatch(selected: bg.isVisible && bg.fill == .wallpaper) {

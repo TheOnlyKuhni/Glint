@@ -7,6 +7,8 @@ struct BackgroundStyle: Codable, Equatable {
         case gradient(Int)
         case wallpaper
         case customImage(String)
+        /// One of the images that ship with Glint (`BackgroundImages.presets`), by name.
+        case preset(String)
         case blurred(Int)
         case color(UInt32)
         case transparent
@@ -256,6 +258,16 @@ final class BackgroundImages {
         return result
     }
 
+    /// The background images that ship with Glint (Resources/Backgrounds, `background-<name>.jpg`), with their titles.
+    static let presets: [(name: String, title: String)] = [
+        ("aurora", "Aurora"), ("silk", "Silk"), ("glass", "Glass"), ("dunes", "Dunes"), ("alpine", "Mountain Lake"),
+    ]
+
+    static func presetURL(_ name: String) -> URL? { Bundle.main.url(forResource: "background-\(name)", withExtension: "jpg") }
+
+    /// A small preview of a preset (Background panels).
+    func presetThumbnail(_ name: String) -> CGImage? { Self.presetURL(name).flatMap { thumbnail($0.path) } }
+
     /// The macOS wallpapers stored on this Mac as pictures (the dynamic ones are downloaded on demand), with their
     /// small preview.
     static let builtInWallpapers: [(path: String, thumbnail: String)] = {
@@ -291,6 +303,12 @@ final class BackgroundImages {
             if let cached = custom[path] { return cached }
             let image = NSImage(contentsOfFile: path)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
             custom[path] = image
+            return image
+        case .preset(let name):
+            let key = "preset:\(name)"
+            if let cached = custom[key] { return cached }
+            let image = Self.presetURL(name).flatMap { NSImage(contentsOf: $0) }?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            custom[key] = image
             return image
         case .blurred(let variant):
             if let cached = blurred[variant] { return cached }
