@@ -11,6 +11,7 @@ struct CloudSettingsView: View {
     @State private var deleting = false
     @State private var requestingSpace = false
     @State private var uploads: [GlintCloud.RemoteUpload] = []
+    @State private var account: GlintCloud.Account?
     /// Captures in the history by the id of their upload, for thumbnails.
     @State private var localFiles: [String: URL] = [:]
     @State private var pendingDelete: GlintCloud.RemoteUpload?
@@ -66,6 +67,8 @@ struct CloudSettingsView: View {
                     }
                 }
             }
+
+            CloudAccountSections(account: account) { Task { await refresh() } }
 
             Section {
                 LabeledContent {
@@ -141,6 +144,7 @@ struct CloudSettingsView: View {
         do {
             usage = try await GlintCloud.usage()
             uploads = try await GlintCloud.uploads()
+            account = try await GlintCloud.account()
             localFiles = Dictionary(HistoryStore.shared.entries().compactMap { entry in entry.cloud.map { ($0.id, entry.fileURL) } },
                                     uniquingKeysWith: { first, _ in first })
             loadError = nil

@@ -58,3 +58,58 @@ CREATE TABLE IF NOT EXISTS reports (
   ip_hash    TEXT
 );
 CREATE INDEX IF NOT EXISTS reports_ip ON reports (ip_hash, created_at);
+
+-- Accounts. An install (above) is an account: the Mac that registered it, plus every device added to it since.
+-- Each device has its own token; Macs send it as a Bearer token, browsers keep it in a session cookie.
+CREATE TABLE IF NOT EXISTS devices (
+  id         TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,              -- installs.id
+  token_hash TEXT NOT NULL UNIQUE,
+  kind       TEXT NOT NULL,              -- "mac" or "browser"
+  name       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS devices_account ON devices (account_id);
+
+-- "Add a Device": a one-time code shown as a QR code in Glint, valid for 10 minutes.
+CREATE TABLE IF NOT EXISTS pairings (
+  code       TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+-- The account's recovery key (only its hash), for when every device is lost.
+CREATE TABLE IF NOT EXISTS recovery_keys (
+  account_id TEXT PRIMARY KEY,
+  key_hash   TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
+);
+
+-- Passkeys for signing in on the web.
+CREATE TABLE IF NOT EXISTS passkeys (
+  id         TEXT PRIMARY KEY,           -- credential id, base64url
+  account_id TEXT NOT NULL,
+  public_key TEXT NOT NULL,              -- base64url COSE key
+  counter    INTEGER NOT NULL DEFAULT 0,
+  transports TEXT NOT NULL DEFAULT '',
+  name       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_used  INTEGER
+);
+CREATE INDEX IF NOT EXISTS passkeys_account ON passkeys (account_id);
+
+-- WebAuthn challenges waiting for their answer (a few minutes).
+CREATE TABLE IF NOT EXISTS challenges (
+  id         TEXT PRIMARY KEY,
+  challenge  TEXT NOT NULL,
+  account_id TEXT,
+  expires_at INTEGER NOT NULL
+);
+
+-- Wrong pairing codes and recovery keys, to slow down guessing.
+CREATE TABLE IF NOT EXISTS failures (
+  ip_hash    TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS failures_ip ON failures (ip_hash, created_at);
