@@ -25,7 +25,9 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 - Glint Cloud collections: several uploads behind one link, with its own who-can-see (anyone, only me, password,
   invited people), a grid page with a view per file, link previews, and tools for its owner (rename, remove, delete).
   Make them in Capture History (⌘-click several, Add to Collection…) or in the web library (select, Add to
-  Collection); Settings › Cloud lists them
+  Collection); Settings › Cloud lists them. In the library, collections come first as cards with their facts (files,
+  size, last update, views) and access menu; a collection's page has a back button, renaming in place with the pencil
+  and Delete at the bottom; devices and passkeys moved to the library's Settings (menu at the top right)
 - Share pages have a Report form; reports reach the owner as a push notification with Take Down buttons
 - Capture History: drag a capture straight out into another app; ⌘-click marks several to drag (or restore with Return)
   at once

@@ -111,7 +111,70 @@ const style = `
   a.chip { text-decoration: none; }
   .owner-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 6px; }
   header .icon-button { flex: none; }
+  /* An open menu sits above everything after it (tiles, images). */
+  .menu[open] { z-index: 40; }
+  .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .account-menu .panel { left: auto; right: 0; width: 240px; }
+  .account-menu summary { list-style: none; cursor: pointer; }
+  .account-menu summary::-webkit-details-marker { display: none; }
+  .badge.plain { color: var(--text); background: #2c2c2c; }
+  a.option, .prose a.option, .prose a.collection-body { text-decoration: none; color: var(--text); }
+  a.option:hover { background: #2a2a2a; }
+
+  .collections { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+  .collection-card { position: relative; display: flex; flex-direction: column; border-radius: 14px; border: 1px solid var(--line);
+                     background: linear-gradient(160deg, #272727, #1c1c1c); }
+  .collection-card:has(.menu[open]) { z-index: 20; }
+  .collection-body { display: block; padding: 14px 14px 12px; color: var(--text); text-decoration: none;
+                     border-radius: 13px 13px 0 0; transition: background .15s; }
+  .collection-body:hover { background: rgb(255 255 255 / 3.5%); }
+  .collection-icon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; margin-bottom: 10px;
+                     color: #8db8ff; background: color-mix(in srgb, var(--accent) 20%, transparent); }
+  .collection-icon svg { width: 18px; height: 18px; }
+  .collection-name { display: block; font-size: 15px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 12px 0 0; }
+  .facts dt { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+  .facts dd { margin: 1px 0 0; font-size: 13px; font-weight: 600; }
+
+  .back-button { display: inline-flex; align-items: center; gap: 3px; height: 30px; padding: 0 10px 0 5px; margin-top: 18px;
+                 border-radius: 8px; color: var(--dim); text-decoration: none; font-size: 13px; font-weight: 600; }
+  .back-button:hover { background: #2a2a2a; color: var(--text); }
+  .back-button svg { width: 16px; height: 16px; }
+  .title-row { display: flex; align-items: center; gap: 6px; min-height: 58px; }
+  .title-row h1 { margin: 8px 0; overflow-wrap: anywhere; }
+  .title-row .rename-form { display: none; flex: 1; align-items: center; gap: 8px; margin: 8px 0; }
+  .title-row.renaming h1, .title-row.renaming > .icon-button { display: none; }
+  .title-row.renaming .rename-form { display: flex; }
+  .rename-form input { flex: 1; min-width: 0; max-width: 520px; height: 40px; padding: 0 10px; border-radius: 9px; font: inherit;
+                       font-size: 22px; font-weight: 700; color: var(--text); background: #141414; border: 1px solid #3a3a3a; }
+  .rename-form input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); }
+  .danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 44px; padding: 14px 16px;
+                 border: 1px solid #4a2626; border-radius: 12px; background: #211919; }
+  .danger-zone .hint { font-size: 12.5px; margin-top: 2px; }
+  .danger-button { background: #b3261e; white-space: nowrap; }
+
+  .settings { display: flex; flex: 1; width: 100%; max-width: 980px; margin: 0 auto; }
+  .settings-nav { flex: none; width: 220px; display: flex; flex-direction: column; gap: 2px; padding: 18px 12px;
+                  border-right: 1px solid var(--line); }
+  .settings-nav .back-button { margin: 0 0 12px; align-self: flex-start; }
+  .nav-item { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; color: var(--text);
+              text-decoration: none; font-size: 13.5px; }
+  .nav-item:hover { background: #242424; }
+  .nav-item.selected { background: #303030; }
+  .nav-icon { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; color: #fff; }
+  .nav-icon svg { width: 14px; height: 14px; }
+  .nav-icon.devices { background: linear-gradient(#4594f7, #2e64f5); }
+  .nav-icon.passkeys { background: linear-gradient(#8048c8, #5731b0); }
+  .settings-content { flex: 1; min-width: 0; padding: 4px 28px 28px; }
+  .settings-content h1 { font-size: 22px; }
+  .row-icon { color: var(--dim); } .row-icon svg { width: 18px; height: 18px; }
   @media (max-width: 560px) {
+    .settings { flex-direction: column; }
+    .settings-nav { width: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 10px 12px;
+                    border-right: 0; border-bottom: 1px solid var(--line); }
+    .settings-nav .back-button { margin: 0 6px 0 0; }
+    .settings-content { padding: 0 14px 20px; }
+    .danger-zone { flex-direction: column; align-items: flex-start; }
     .collect-bar { left: 10px; right: 10px; transform: translateY(140%); flex-wrap: wrap; }
     body.selecting .collect-bar { transform: none; }
     .collect-bar input { width: auto; flex: 1; }
@@ -300,13 +363,11 @@ export function loginPage(problem = "", next = "/library"): string {
 
 interface LibraryData {
   problem: string;
-  collections: { id: string; name: string; url: string; count: number; views: number; visibility: string; cover: string[] }[];
+  collections: { id: string; name: string; url: string; count: number; size: number; views: number; visibility: string; updatedAt: string }[];
   origin: string;
   used: number;
   quota: number;
   uploads: (Upload & { visibility: string })[];
-  devices: { id: string; kind: string; name: string; created_at: number; last_seen: number; current: boolean }[];
-  passkeys: { id: string; name: string; created_at: number; last_used: number | null }[];
 }
 
 /** The library: storage, every upload as a tile (copy, open, delete), devices and passkeys. */
@@ -332,29 +393,18 @@ export function libraryPage(data: LibraryData): string {
 </div>`;
   }).join("\n");
 
-  const devices = data.devices.map((d) => `<div class="row">
-  <div class="grow"><div>${escape(d.name)}${d.current ? ' <span class="beta">This device</span>' : ""}</div>
-  <div class="sub hint">${d.kind === "mac" ? "Glint on a Mac" : "Browser"} · added ${date(d.created_at)} · last seen ${date(d.last_seen)}</div></div>
-  ${d.current ? "" : `<form method="post" action="/library/devices/${d.id}/remove" data-confirm="Remove ${escape(d.name)}? It's signed out of Glint Cloud.">
-    <button class="small danger" type="submit">Remove</button></form>`}
-</div>`).join("\n");
-
-  const passkeys = data.passkeys.map((p) => `<div class="row">
-  <div class="grow"><div>Passkey from ${escape(p.name)}</div>
-  <div class="sub hint">added ${date(p.created_at)}${p.last_used ? ` · last used ${date(p.last_used)}` : ""}</div></div>
-  <form method="post" action="/library/passkeys/${escape(p.id)}/remove" data-confirm="Remove this passkey? It can't sign in any more.">
-    <button class="small danger" type="submit">Remove</button></form>
-</div>`).join("\n");
-
   return page("Glint Cloud library", `
 <div class="prose wide">
-  <h1>Your library <span class="beta">Beta</span></h1>
+  <div class="page-head">
+    <h1>Your library <span class="beta">Beta</span></h1>
+    ${accountMenu()}
+  </div>
   ${data.problem ? `<p class="problem">${escape(data.problem)}</p>` : ""}
   <div class="bar"><div style="width:${percent}%"></div></div>
   <p class="hint">${megabytes(data.used)} of ${megabytes(data.quota)} used · ${data.uploads.length} upload${data.uploads.length === 1 ? "" : "s"}</p>
 
   <h2 id="collections">Collections</h2>
-  ${data.collections.length ? `<div class="grid">${data.collections.map(collectionCard).join("\n")}</div>`
+  ${data.collections.length ? `<div class="grid collections">${data.collections.map(collectionCard).join("\n")}</div>`
     : '<p class="hint">Share several files with one link: select them below, then choose Add to Collection.</p>'}
 
   <h2>Uploads</h2>
@@ -371,30 +421,98 @@ export function libraryPage(data: LibraryData): string {
     <button type="button" class="small" data-action="clear-selection">Clear</button>
   </form>
 
-  <h2 id="devices">Devices</h2>
-  <div class="rows">${devices}</div>
-  <p class="hint">To add a phone or another computer, choose Add a Device in Glint on your Mac (Settings › Cloud).</p>
-
-  <h2>Passkeys</h2>
-  ${data.passkeys.length ? `<div class="rows">${passkeys}</div>` : "<p class=\"hint\">With a passkey, this browser can sign in again with Face ID or Touch ID, without a code from your Mac.</p>"}
-  <p><button data-action="passkey-add">Add a Passkey</button></p>
-  <p id="passkey-status" class="problem"></p>
-
-  <form method="post" action="/logout" data-confirm="Sign out of Glint Cloud on this device?"><p><button class="small" type="submit">Sign Out</button></p></form>
 </div>`, "", true);
 }
 
-/** A collection in the library: up to four covers, name, size, its access and Copy Link. */
+/** The menu button at the top right of the library: Settings and Sign Out. */
+function accountMenu(): string {
+  return `<details class="menu account-menu" data-menu>
+  <summary class="icon-button" title="Menu">${icon("more")}</summary>
+  <div class="panel">
+    <a class="option" href="/library/settings"><span class="badge plain">${icon("gear")}</span><span class="text"><b>Settings</b><small>Devices and passkeys</small></span></a>
+    <form method="post" action="/logout" data-confirm="Sign out of Glint Cloud on this device?">
+      <button class="option" type="submit"><span class="badge plain">${icon("logout")}</span><span class="text"><b>Sign Out</b><small>This browser only</small></span></button></form>
+  </div>
+</details>`;
+}
+
+interface SettingsData {
+  devices: { id: string; kind: string; name: string; created_at: number; last_seen: number; current: boolean }[];
+  passkeys: { id: string; name: string; created_at: number; last_used: number | null }[];
+}
+
+/** The library's settings, laid out like Glint's: sections on the left, the chosen one on the right. */
+export function settingsPage(section: "devices" | "passkeys", data: SettingsData): string {
+  const sections = [
+    { id: "devices", title: "Devices", icon: "laptop", tint: "devices" },
+    { id: "passkeys", title: "Passkeys", icon: "key", tint: "passkeys" },
+  ];
+  const nav = sections.map((x) => `<a class="nav-item${x.id === section ? " selected" : ""}" href="/library/settings/${x.id}">
+    <span class="nav-icon ${x.tint}">${icon(x.icon)}</span>${x.title}</a>`).join("\n");
+
+  const devices = data.devices.map((d) => `<div class="row">
+  <span class="row-icon">${icon(d.kind === "mac" ? "laptop" : /iPhone|Android/.test(d.name) ? "phone" : "globe")}</span>
+  <div class="grow"><div>${escape(d.name)}${d.current ? ' <span class="beta">This browser</span>' : ""}</div>
+  <div class="sub hint">${d.kind === "mac" ? "Glint on a Mac" : "Browser"} · added ${date(d.created_at)} · last seen ${ago(d.last_seen)}</div></div>
+  ${d.current ? "" : `<form method="post" action="/library/devices/${d.id}/remove" data-confirm="Remove ${escape(d.name)}? It's signed out of Glint Cloud.">
+    <button class="small danger" type="submit">Remove</button></form>`}
+</div>`).join("\n");
+
+  const passkeys = data.passkeys.map((p) => `<div class="row">
+  <span class="row-icon">${icon("key")}</span>
+  <div class="grow"><div>Passkey from ${escape(p.name)}</div>
+  <div class="sub hint">added ${date(p.created_at)}${p.last_used ? ` · last used ${ago(p.last_used)}` : " · not used yet"}</div></div>
+  <form method="post" action="/library/passkeys/${escape(p.id)}/remove" data-confirm="Remove this passkey? It can't sign in any more.">
+    <button class="small danger" type="submit">Remove</button></form>
+</div>`).join("\n");
+
+  const content = section === "devices" ? `
+    <h1>Devices</h1>
+    <p class="hint">Glint on your Macs and the browsers that show this library.</p>
+    <div class="rows">${devices}</div>
+    <p class="hint">To add a phone or another computer, choose Add a Device in Glint on your Mac (Settings › Cloud).</p>` : `
+    <h1>Passkeys</h1>
+    <p class="hint">With a passkey, a browser signs in again with Face ID or Touch ID, without a code from your Mac. Passkeys sync
+    with your iCloud Keychain or password manager.</p>
+    ${data.passkeys.length ? `<div class="rows">${passkeys}</div>` : ""}
+    <p><button data-action="passkey-add">Add a Passkey</button></p>
+    <p id="passkey-status" class="problem"></p>`;
+
+  return page("Settings · Glint Cloud", `
+<div class="settings">
+  <aside class="settings-nav">
+    <a class="back-button" href="/library">${icon("left")}Library</a>
+    ${nav}
+  </aside>
+  <section class="settings-content">${content}</section>
+</div>`, "", true);
+}
+
+/** "3 minutes ago", "yesterday", "12 Nov 2026". */
+function ago(seconds: number): string {
+  const elapsed = Date.now() / 1000 - seconds;
+  if (elapsed < 60) return "just now";
+  if (elapsed < 3600) return `${Math.round(elapsed / 60)} min ago`;
+  if (elapsed < 86_400) return `${Math.round(elapsed / 3600)} h ago`;
+  if (elapsed < 2 * 86_400) return "yesterday";
+  if (elapsed < 7 * 86_400) return `${Math.floor(elapsed / 86_400)} days ago`;
+  return date(seconds);
+}
+
+/** A collection in the library: a block with its name and facts (no images), its access menu and Copy Link. */
 function collectionCard(c: LibraryData["collections"][number]): string {
-  const mode = modes[c.visibility] ?? modes.public;
-  const covers = c.cover.length ? c.cover.map((src) => `<img src="${src}" alt="" loading="lazy">`).join("")
-    : `<div class="video">${icon("stack")}</div>`;
-  return `<div class="tile">
-  <a class="thumb covers covers-${Math.min(c.cover.length, 4)}" href="/c/${c.id}">${covers}</a>
-  <div class="info"><div class="title" title="${escape(c.name)}">${escape(c.name)}</div>
-  <div class="sub">${c.count} file${c.count === 1 ? "" : "s"} · ${c.views} view${c.views === 1 ? "" : "s"}</div></div>
+  const fact = (label: string, value: string) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+  return `<div class="collection-card">
+  <a class="collection-body" href="/c/${c.id}">
+    <span class="collection-icon">${icon("stack")}</span>
+    <span class="collection-name" title="${escape(c.name)}">${escape(c.name)}</span>
+    <dl class="facts">
+      ${fact("Files", String(c.count))}${fact("Size", megabytes(c.size))}
+      ${fact("Updated", ago(Date.parse(c.updatedAt) / 1000))}${fact("Views", String(c.views))}
+    </dl>
+  </a>
   <div class="tile-bar">
-    <a class="chip mode-${c.visibility in modes ? c.visibility : "public"}" href="/c/${c.id}" title="Who can see it: ${mode.title}">${icon(mode.icon, "mode-icon")}${mode.short}</a>
+    ${accessMenu(`/library/collections/${c.id}/access`, c.visibility, true)}
     <span class="grow"></span>
     <button class="icon-button" data-copy="${c.url}" title="Copy link">${icon("link", "idle")}${icon("check", "done")}</button>
   </div>
@@ -422,25 +540,38 @@ export function collectionPage(c: { id: string; name: string }, items: Upload[],
     `<meta property="og:description" content="${items.length} file${items.length === 1 ? "" : "s"} shared with Glint">`,
     first ? `<meta property="og:image" content="${origin}/c/${c.id}/${first.id}.${first.name.split(".").pop()!.toLowerCase()}"><meta name="twitter:card" content="summary_large_image">` : "",
   ].join("\n") : '<meta name="robots" content="noindex, nofollow">';
+  const title = owner ? `
+  <a class="back-button" href="/library#collections">${icon("left")}Library</a>
+  <div class="title-row" data-rename>
+    <h1>${escape(c.name)}</h1>
+    <button class="icon-button" data-action="rename" title="Rename">${icon("pen")}</button>
+    <form class="rename-form" method="post" action="/library/collections/${c.id}/rename">
+      <input name="name" value="${escape(c.name)}" maxlength="80" required aria-label="Name">
+      <button type="submit">Save</button>
+      <button type="button" class="small" data-action="rename-cancel">Cancel</button>
+    </form>
+  </div>` : `<h1>${escape(c.name)}</h1>`;
   const tools = owner ? `
   <div class="owner-tools">
     ${accessMenu(`/library/collections/${c.id}/access`, ownerVisibility)}
     <button class="icon-button" data-copy="${origin}/c/${c.id}" title="Copy link">${icon("link", "idle")}${icon("check", "done")}</button>
-    <details class="menu" data-menu><summary class="chip">Rename${icon("chevron", "chevron")}</summary>
-      <div class="panel"><form method="post" action="/library/collections/${c.id}/rename" class="password-row" style="padding:6px">
-        <input name="name" value="${escape(c.name)}" maxlength="80" required><button type="submit">Save</button></form></div></details>
-    <form method="post" action="/library/collections/${c.id}/delete" data-confirm="Delete this collection? Its link stops working. The files stay in your library.">
-      <button class="icon-button danger" title="Delete collection">${icon("trash")}</button></form>
-    <a class="hint" href="/library#collections">Library</a>
   </div>
   ${problem ? `<p class="problem">${escape(problem)}</p>` : ""}
   <p class="hint">Whoever can see this collection sees all its files, whatever each file's own setting is.</p>` : "";
+  const danger = owner ? `
+  <div class="danger-zone">
+    <div><b>Delete this collection</b><div class="hint">Its link stops working. The files stay in your library.</div></div>
+    <form method="post" action="/library/collections/${c.id}/delete"
+          data-confirm="Delete “${escape(c.name)}”? Its link stops working for everyone. The files stay in your library.">
+      <button class="danger-button" type="submit">Delete Collection</button></form>
+  </div>` : "";
   return page(c.name, `
 <div class="prose wide">
-  <h1>${escape(c.name)}</h1>
+  ${title}
   <p class="hint">${isPublic ? "" : "🔒 Not public · "}${items.length} file${items.length === 1 ? "" : "s"}</p>
   ${tools}
   ${items.length ? `<div class="grid">${tiles}</div>` : '<p class="hint">This collection is empty: its files were removed or have expired.</p>'}
+  ${danger}
 </div>`, og, owner);
 }
 
@@ -482,6 +613,12 @@ const icons: Record<string, string> = {
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   play: '<circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z" fill="currentColor"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  pen: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/>',
+  more: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3"/>',
+  laptop: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+  phone: '<rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/>',
   left: '<path d="m15 6-6 6 6 6"/>',
   right: '<path d="m9 6 6 6-6 6"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
@@ -501,7 +638,8 @@ const modes: Record<string, { icon: string; short: string; title: string; detail
 };
 
 /** A tile's "who can see" chip and its menu. Choosing an option saves it right away. */
-function accessMenu(action: string, current: string): string {
+function accessMenu(action: string, current: string, fromLibrary = false): string {
+  const back = fromLibrary ? '<input type="hidden" name="return" value="library">' : "";
   const mode = modes[current] ?? modes.public;
   const option = (value: string) => {
     const m = modes[value];
@@ -516,8 +654,8 @@ function accessMenu(action: string, current: string): string {
     ${icon(mode.icon, "mode-icon")}${mode.short}${icon("chevron", "chevron")}</summary>
   <div class="panel">
     <div class="panel-title">Who can see it</div>
-    <form method="post" action="${action}">${option("public")}${option("private")}</form>
-    <form method="post" action="${action}">
+    <form method="post" action="${action}">${back}${option("public")}${option("private")}</form>
+    <form method="post" action="${action}">${back}
       <input type="hidden" name="visibility" value="password">
       <div class="option static mode-password${current === "password" ? " selected" : ""}">
         <span class="badge">${icon(password.icon)}</span>
@@ -595,6 +733,19 @@ document.addEventListener("click", async (event) => {
   }
   const button = event.target.closest("[data-action]");
   if (!button) return;
+  if (button.dataset.action === "rename" || button.dataset.action === "rename-cancel") {
+    const row = button.closest("[data-rename]");
+    const input = row.querySelector("input[name=name]");
+    if (button.dataset.action === "rename") {
+      row.classList.add("renaming");
+      input.focus();
+      input.select();
+    } else {
+      input.value = input.defaultValue;
+      row.classList.remove("renaming");
+    }
+    return;
+  }
   status("");
   try {
     if (button.dataset.action === "passkey-add") await addPasskey();
@@ -636,7 +787,14 @@ document.addEventListener("toggle", (event) => {
 }, true);
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") for (const menu of document.querySelectorAll("details[data-menu][open]")) menu.open = false;
+  if (event.key !== "Escape") return;
+  for (const menu of document.querySelectorAll("details[data-menu][open]")) menu.open = false;
+  const renaming = document.querySelector("[data-rename].renaming");
+  if (renaming) {
+    const input = renaming.querySelector("input[name=name]");
+    input.value = input.defaultValue;
+    renaming.classList.remove("renaming");
+  }
 });
 
 document.addEventListener("submit", (event) => {

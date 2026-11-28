@@ -132,7 +132,9 @@ export async function collectionLibraryRoutes(request: Request, account: Account
   if (action === "access") {
     const problem = await setAccess(env, collectionTarget(collection).key, String(form?.get("visibility") ?? ""),
       String(form?.get("password") ?? "") || undefined);
-    return redirect(problem ? `/c/${id}?problem=${encodeURIComponent(problem)}` : `/c/${id}`);
+    // Changed from the library's collection card: back to the library.
+    const back = form?.get("return") === "library" ? "/library" : `/c/${id}`;
+    return redirect(problem ? `${back}?problem=${encodeURIComponent(problem)}` : `${back}${back === "/library" ? "#collections" : ""}`);
   }
   if (action === "rename") {
     await rename(env, id, String(form?.get("name") ?? ""));
@@ -152,21 +154,24 @@ export async function collectionLibraryRoutes(request: Request, account: Account
 export async function listCollections(env: Env, accountID: string, origin: string) {
   const { results } = await env.DB.prepare(
     `SELECT c.*, COALESCE(a.visibility, 'public') AS visibility,
-       (SELECT COUNT(*) FROM collection_items i JOIN uploads u ON u.id = i.upload_id
-        WHERE i.collection_id = c.id AND u.blocked = 0 AND u.expires_at > ?1) AS count
-     FROM collections c LEFT JOIN upload_access a ON a.upload_id = 'c:' || c.id
-     WHERE c.account_id = ?2 ORDER BY c.created_at DESC`,
-  ).bind(now(), accountID).all<Collection & { visibility: string; count: number }>();
-  return Promise.all(results.map(async (c) => ({
+       COUNT(u.id) AS count, COALESCE(SUM(u.size), 0) AS size, MAX(COALESCE(MAX(i.added_at), c.created_at), c.created_at) AS updated
+     FROM collections c
+       LEFT JOIN upload_access a ON a.upload_id = 'c:' || c.id
+       LEFT JOIN collection_items i ON i.collection_id = c.id
+       LEFT JOIN uploads u ON u.id = i.upload_id AND u.blocked = 0 AND u.expires_at > ?1
+     WHERE c.account_id = ?2 GROUP BY c.id ORDER BY updated DESC`,
+  ).bind(now(), accountID).all<Collection & { visibility: string; count: number; size: number; updated: number }>();
+  return results.map((c) => ({
     id: c.id,
     name: c.name,
     url: `${origin}/c/${c.id}`,
     count: c.count,
+    size: c.size,
     views: c.views,
     visibility: c.visibility,
     createdAt: new Date(c.created_at * 1000).toISOString(),
-    cover: (await liveItems(env, c.id)).slice(0, 4).map((u) => `${origin}/c/${c.id}/${u.id}.${extension(u.name)}`),
-  })));
+    updatedAt: new Date(c.updated * 1000).toISOString(),
+  }));
 }
 
 async function describe(env: Env, accountID: string, id: string, origin: string) {

@@ -19,7 +19,7 @@ import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { forgetAccess, setAccess } from "./access";
 import { collectionLibraryRoutes, forgetItem, listCollections } from "./collections";
 import type { Env, Install } from "./index";
-import { libraryPage, loginPage, pairPage } from "./pages";
+import { libraryPage, loginPage, pairPage, settingsPage } from "./pages";
 import { decodeURIComponentSafe, html, json, now, randomString, redirect, sha256 } from "./util";
 
 /** An install's row plus which of its devices is asking. */
@@ -284,13 +284,16 @@ export async function webRoutes(request: Request, env: Env, url: URL): Promise<R
   if (path === "/webauthn/login/options" && method === "POST") return loginOptions(env, url);
   if (path === "/webauthn/login/verify" && method === "POST") return loginVerify(request, env, url);
 
-  if (!["/library", "/library/collect", "/logout", "/webauthn/register/options", "/webauthn/register/verify"].includes(path)
-    && !/^\/library\/(delete|devices|passkeys|access|collections)\//.test(path)) return null;
+  if (!["/library", "/library/collect", "/library/settings", "/logout", "/webauthn/register/options", "/webauthn/register/verify"].includes(path)
+    && !/^\/library\/(delete|devices|passkeys|access|collections|settings)\//.test(path)) return null;
 
   const account = await authenticateBrowser(request, env);
   if (!account) return method === "GET" ? redirect("/login") : json({ error: "unauthorized", message: "Please sign in again." }, 401);
 
   if (path === "/library" && method === "GET") return library(account, env, url.origin, url.searchParams.get("problem") ?? "");
+  if (path === "/library/settings" && method === "GET") return redirect("/library/settings/devices");
+  const section = path.match(/^\/library\/settings\/(devices|passkeys)$/);
+  if (section && method === "GET") return settings(account, env, section[1] as "devices" | "passkeys");
   if (path === "/logout" && method === "POST") {
     await deleteDevice(env, account.id, account.device_id);
     return redirect("/login", { "Set-Cookie": `${sessionCookie}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0` });
@@ -316,12 +319,12 @@ export async function webRoutes(request: Request, env: Env, url: URL): Promise<R
   const device = path.match(/^\/library\/devices\/([A-Za-z0-9]{12})\/remove$/);
   if (device && method === "POST") {
     if (device[1] !== account.device_id) await deleteDevice(env, account.id, device[1]);
-    return redirect("/library#devices");
+    return redirect("/library/settings/devices");
   }
   const passkey = path.match(/^\/library\/passkeys\/([A-Za-z0-9_-]{8,})\/remove$/);
   if (passkey && method === "POST") {
     await env.DB.prepare("DELETE FROM passkeys WHERE id = ? AND account_id = ?").bind(passkey[1], account.id).run();
-    return redirect("/library#devices");
+    return redirect("/library/settings/passkeys");
   }
   return new Response("Method not allowed", { status: 405 });
 }
@@ -339,19 +342,25 @@ async function library(account: Account, env: Env, origin: string, problem: stri
     `SELECT u.*, COALESCE(a.visibility, 'public') AS visibility FROM uploads u LEFT JOIN upload_access a ON a.upload_id = u.id
      WHERE u.install_id = ? AND u.blocked = 0 AND u.expires_at > ? ORDER BY u.created_at DESC LIMIT 500`,
   ).bind(account.id, now()).all();
-  const devices = await env.DB.prepare("SELECT id, kind, name, created_at, last_seen FROM devices WHERE account_id = ? ORDER BY created_at")
-    .bind(account.id).all<Device>();
-  const passkeys = await env.DB.prepare("SELECT id, name, created_at, last_used FROM passkeys WHERE account_id = ? ORDER BY created_at")
-    .bind(account.id).all<{ id: string; name: string; created_at: number; last_used: number | null }>();
   return html(libraryPage({
     origin,
     used: account.used_bytes,
     quota: account.quota_bytes,
     uploads: uploads.results as never,
-    devices: devices.results.map((d) => ({ ...d, current: d.id === account.device_id })),
-    passkeys: passkeys.results,
     collections: await listCollections(env, account.id, origin),
     problem,
+  }), 200, { "Cache-Control": "no-store" }, true);
+}
+
+/** The library's settings: /library/settings/devices and /library/settings/passkeys. */
+async function settings(account: Account, env: Env, section: "devices" | "passkeys"): Promise<Response> {
+  const devices = await env.DB.prepare("SELECT id, kind, name, created_at, last_seen FROM devices WHERE account_id = ? ORDER BY created_at")
+    .bind(account.id).all<Device>();
+  const passkeys = await env.DB.prepare("SELECT id, name, created_at, last_used FROM passkeys WHERE account_id = ? ORDER BY created_at")
+    .bind(account.id).all<{ id: string; name: string; created_at: number; last_used: number | null }>();
+  return html(settingsPage(section, {
+    devices: devices.results.map((d) => ({ ...d, current: d.id === account.device_id })),
+    passkeys: passkeys.results,
   }), 200, { "Cache-Control": "no-store" }, true);
 }
 
