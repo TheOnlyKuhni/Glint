@@ -155,6 +155,18 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     private lazy var screenshotView = ScreenshotLayerView(image: doc.baseImage)
     private lazy var overlay = CanvasOverlayView(canvas: self)
 
+    /// Shown instead of the screenshot and its annotations (Crop's Straighten: the turned, flattened screenshot).
+    var previewImage: CGImage? {
+        didSet {
+            guard previewImage !== oldValue else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            screenshotView.image = previewImage ?? doc.baseImage
+            overlay.isHidden = previewImage != nil
+            CATransaction.commit()
+        }
+    }
+
     override var needsDisplay: Bool {
         didSet { if needsDisplay { overlay.needsDisplay = true } }
     }
@@ -187,7 +199,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             addSubview(screenshotView, positioned: .below, relativeTo: nil)
             addSubview(overlay, positioned: .above, relativeTo: screenshotView)
         }
-        screenshotView.image = doc.baseImage
+        screenshotView.image = previewImage ?? doc.baseImage
         screenshotView.frame = CGRect(origin: .zero, size: doc.imageSize)
         let ins = displayedBackground?.insetPoints ?? 0
         let clip: CGPath? = displayedBackground.flatMap { bg -> CGPath? in

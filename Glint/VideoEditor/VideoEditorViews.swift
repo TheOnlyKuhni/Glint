@@ -381,6 +381,12 @@ struct InspectorHeader: View {
         value = "\(Int((binding.wrappedValue * 100).rounded()))\(suffix)"
         edit = (binding, range, 100, 0)
     }
+    /// Any typed value: `value` is what shows (e.g. "2.5°"), typed in the binding's own units.
+    init(_ title: String, value: String, editing binding: Binding<Double>, range: ClosedRange<Double>, decimals: Int) {
+        self.title = title
+        self.value = value
+        edit = (binding, range, 1, decimals)
+    }
     /// A length in seconds: "2.5 s", typed as 2.5.
     init(_ title: String, seconds binding: Binding<Double>, range: ClosedRange<Double>) {
         self.title = title

@@ -51,6 +51,12 @@ enum DebugHooks {
             SettingsWindowController.shared.show(pane: query["pane"].flatMap(SettingsPane.init(rawValue:)))
             return true
         }
+        if command == "debug-editor" {
+            // The frontmost screenshot editor: straighten=8 (Crop), scale=0.5, pad=40, sharp=1 (Resize), transform=right|left|h|v.
+            guard let editor = NSApp.orderedWindows.compactMap({ $0.windowController as? AnnotateWindowController }).first else { return true }
+            editor.debugApply(query)
+            return true
+        }
         if command == "debug-history" {
             CaptureHistory.shared.show()
             return true

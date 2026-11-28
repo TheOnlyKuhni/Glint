@@ -1,6 +1,52 @@
 import AppKit
 import SwiftUI
 
+/// Turning or mirroring the whole screenshot (the bottom bar's Rotate and Flip, the Image menu).
+enum ImageTransform {
+    case rotateRight, rotateLeft, flipHorizontal, flipVertical
+    var turns: Bool { self == .rotateRight || self == .rotateLeft }
+    var title: String {
+        switch self {
+        case .rotateRight, .rotateLeft: "Rotate"
+        case .flipHorizontal, .flipVertical: "Flip"
+        }
+    }
+
+    /// Where a point of a `size` screenshot (y-down points) goes.
+    func map(_ p: CGPoint, in size: CGSize) -> CGPoint {
+        switch self {
+        case .rotateRight: CGPoint(x: size.height - p.y, y: p.x)
+        case .rotateLeft: CGPoint(x: p.y, y: size.width - p.x)
+        case .flipHorizontal: CGPoint(x: size.width - p.x, y: p.y)
+        case .flipVertical: CGPoint(x: p.x, y: size.height - p.y)
+        }
+    }
+
+    /// Where a rectangle goes.
+    func map(_ r: CGRect, in size: CGSize) -> CGRect { CGRect(corner: map(r.origin, in: size), map(CGPoint(x: r.maxX, y: r.maxY), in: size)) }
+}
+
+/// An exact output size for a platform: the crop keeps its shape and the result is scaled to exactly this size.
+struct PlatformSize: Hashable, Identifiable {
+    let width: Int
+    let height: Int
+    let use: String
+    var id: String { "\(width)x\(height)" }
+    var title: String { "\(width) × \(height)" }
+
+    static let all: [[PlatformSize]] = [
+        [PlatformSize(width: 1080, height: 1080, use: "Instagram square"),
+         PlatformSize(width: 1080, height: 1350, use: "Instagram portrait"),
+         PlatformSize(width: 1080, height: 1920, use: "Stories, Reels, TikTok")],
+        [PlatformSize(width: 1200, height: 630, use: "Link previews (Open Graph)"),
+         PlatformSize(width: 1200, height: 627, use: "LinkedIn post"),
+         PlatformSize(width: 1600, height: 900, use: "X post"),
+         PlatformSize(width: 1280, height: 720, use: "YouTube thumbnail")],
+        [PlatformSize(width: 1920, height: 1080, use: "Full HD"),
+         PlatformSize(width: 1280, height: 800, use: "Mac App Store (16:10)")],
+    ]
+}
+
 /// State of Crop mode (and Resize mode, which uses the whole image as its frame): crop rectangle (image points; it may lie anywhere, past the screenshot it's the
 /// fill), ratio and output size.
 @Observable
@@ -79,6 +125,56 @@ final class CropState {
     /// The custom ratio last typed: Custom brings it back after another ratio was picked.
     var lastCustomRatio: CGSize?
     var fill: Fill = .auto
+    /// An exact output size (Exact size in the ratio menu): the frame keeps its shape, the result is scaled to it.
+    var platform: PlatformSize?
+    /// Straighten, in degrees (positive turns clockwise). The screenshot turns around its middle and grows just
+    /// enough to cover its own frame again, so no empty corners show.
+    var straighten: Double = 0
+    static let straightenRange = -45.0...45.0
+    /// The frame is being dragged (the grid's "While dragging").
+    var isDragging = false
+
+    /// The thirds grid in the crop frame (remembered).
+    enum Grid: String, CaseIterable {
+        case off, dragging, always
+        var title: String { self == .off ? "Off" : self == .dragging ? "Dragging" : "Always" }
+        var help: String {
+            switch self {
+            case .off: "No grid in the frame"
+            case .dragging: "The thirds grid shows while you drag the frame or its handles"
+            case .always: "The thirds grid always shows in the frame"
+            }
+        }
+        static var saved: Grid {
+            get { Grid(rawValue: UserDefaults.standard.string(forKey: "crop.grid") ?? "") ?? .dragging }
+            set { UserDefaults.standard.set(newValue.rawValue, forKey: "crop.grid") }
+        }
+    }
+    var grid: Grid = Grid.saved { didSet { Grid.saved = grid } }
+
+    // Resize mode.
+    /// How pixels are made when the size changes.
+    enum Resampling: String, CaseIterable {
+        case smooth, sharp
+        var title: String { self == .smooth ? "Smooth" : "Sharp" }
+        var help: String {
+            self == .smooth ? "Blends pixels: best for photos and for making screenshots smaller"
+                            : "Keeps every pixel crisp, no blur: best for interfaces and pixel art scaled up 2× or 3×"
+        }
+    }
+    var resampling: Resampling = .smooth
+    /// Canvas size: room added around the image (output pixels), without scaling it; filled with `fill`.
+    var padding = Padding()
+    /// Canvas size: one value for every side.
+    var padLinked = true
+    /// Resize: about how big the file is now and would be (the export format), nil while it's worked out.
+    var currentFileBytes: Int?
+    var newFileBytes: Int?
+
+    struct Padding: Equatable {
+        var top: CGFloat = 0, left: CGFloat = 0, bottom: CGFloat = 0, right: CGFloat = 0
+        var isEmpty: Bool { top == 0 && left == 0 && bottom == 0 && right == 0 }
+    }
     /// Output scale per axis relative to the crop (Image size popover).
     var outputScaleX: CGFloat = 1
     var outputScaleY: CGFloat = 1
@@ -101,12 +197,14 @@ final class CropState {
 
     /// Width / height the frame keeps, nil = freeform.
     var ratioValue: CGFloat? {
+        if let p = platform { return CGFloat(p.width) / CGFloat(p.height) }
         if ratio == .customRatio, let t = typedRatio, t.width > 0, t.height > 0 { return t.width / t.height }
         return ratio.value(original: imageSize)
     }
 
     /// What the two ratio fields show ("" = blank).
     var ratioTerms: (String, String) {
+        if let p = platform { return (String(p.width), String(p.height)) }
         if let t = typedRatio { return (Self.term(t.width), Self.term(t.height)) }
         switch ratio {
         case .freeform, .customRatio: return ("", "")
@@ -124,36 +222,100 @@ final class CropState {
     private static func term(_ v: CGFloat) -> String { v <= 0 ? "" : v == v.rounded() ? String(Int(v)) : String(format: "%g", Double(v)) }
     private static func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }
 
-    /// Rotate (90° clockwise) or Flip turned the screenshot itself: the crop frame turns with it.
-    func imageTransformed(rotated: Bool, newSize: CGSize) {
-        let old = imageSize, r = rect
+    /// Rotate or Flip turned the screenshot itself: the crop frame turns with it.
+    func imageTransformed(_ transform: ImageTransform, newSize: CGSize) {
+        let old = imageSize
         imageSize = newSize
-        rect = rotated ? CGRect(x: old.height - r.maxY, y: r.minX, width: r.height, height: r.width)
-                       : CGRect(x: old.width - r.maxX, y: r.minY, width: r.width, height: r.height)
-        guard rotated else { return }
+        rect = transform.map(rect, in: old)
+        guard transform.turns else { return }
         swap(&outputScaleX, &outputScaleY)
-        // A fixed ratio turns too (16:9 → 9:16, a custom 2:5 → 5:2).
-        if let t = typedRatio { typedRatio = CGSize(width: t.height, height: t.width) }
+        // A fixed ratio turns too (16:9 → 9:16, a custom 2:5 → 5:2, 1080 × 1920 → a 1920 : 1080 frame).
+        if let p = platform {
+            platform = nil
+            ratio = .customRatio
+            typedRatio = CGSize(width: p.height, height: p.width)
+        } else if let t = typedRatio { typedRatio = CGSize(width: t.height, height: t.width) }
         else if ratio != .freeform, ratio != .original, ratio != .square {
             let (a, b) = ratioTerms
             resolve(CGSize(width: CGFloat(Double(b) ?? 0), height: CGFloat(Double(a) ?? 0)))
         }
     }
 
-    /// The screenshot turned 90° clockwise or mirrored left–right (pixels).
-    static func transform(_ image: CGImage, rotate: Bool) -> CGImage? {
-        let w = rotate ? image.height : image.width, h = rotate ? image.width : image.height
+    /// The screenshot turned or mirrored (pixels).
+    static func transform(_ image: CGImage, _ transform: ImageTransform) -> CGImage? {
+        let w = transform.turns ? image.height : image.width, h = transform.turns ? image.width : image.height
         guard let ctx = ImageProcessing.context(width: w, height: h, colorSpace: image.colorSpace) else { return nil }
-        if rotate {
-            // Bottom-left origin: turning the content clockwise on screen is a -90° rotation.
-            ctx.translateBy(x: 0, y: CGFloat(h))
-            ctx.rotate(by: -.pi / 2)
-        } else {
-            ctx.translateBy(x: CGFloat(w), y: 0)
-            ctx.scaleBy(x: -1, y: 1)
+        // Bottom-left origin: turning the content clockwise on screen is a -90° rotation.
+        switch transform {
+        case .rotateRight: ctx.translateBy(x: 0, y: CGFloat(h)); ctx.rotate(by: -.pi / 2)
+        case .rotateLeft: ctx.translateBy(x: CGFloat(w), y: 0); ctx.rotate(by: .pi / 2)
+        case .flipHorizontal: ctx.translateBy(x: CGFloat(w), y: 0); ctx.scaleBy(x: -1, y: 1)
+        case .flipVertical: ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
         }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         return ctx.makeImage()
+    }
+
+    /// How much a `size` image grows when turned by `degrees` so it still covers its own rectangle.
+    static func straightenScale(_ degrees: Double, size: CGSize) -> CGFloat {
+        let a = abs(degrees) * .pi / 180, w = size.width, h = size.height
+        guard w > 0, h > 0 else { return 1 }
+        return max((w * cos(a) + h * sin(a)) / w, (w * sin(a) + h * cos(a)) / h)
+    }
+
+    /// The image turned by `degrees` (clockwise on screen) around its middle, grown to cover its rectangle: same size.
+    static func straightened(_ image: CGImage, degrees: Double) -> CGImage? {
+        guard degrees != 0 else { return image }
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        guard let ctx = ImageProcessing.context(width: image.width, height: image.height, colorSpace: image.colorSpace) else { return nil }
+        ctx.interpolationQuality = .high
+        let s = straightenScale(degrees, size: CGSize(width: w, height: h))
+        ctx.translateBy(x: w / 2, y: h / 2)
+        ctx.rotate(by: -degrees * .pi / 180)
+        ctx.scaleBy(x: s, y: s)
+        ctx.draw(image, in: CGRect(x: -w / 2, y: -h / 2, width: w, height: h))
+        return ctx.makeImage()
+    }
+
+    /// Trim to Content: the part of `image` (pixels) inside its plain border (a margin of one color, or transparent),
+    /// in points; nil when there is no such border. Each side is trimmed on its own, against the color of its corner.
+    static func contentRect(of image: CGImage, scale: CGFloat) -> CGRect? {
+        let w = image.width, h = image.height
+        guard w > 2, h > 2, let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                               space: CGColorSpaceCreateDeviceRGB(),
+                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let data = ctx.data else { return nil }
+        let px = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        // Rows from the top of the image (the bitmap's first row is its top).
+        func color(_ x: Int, _ y: Int) -> (Int, Int, Int, Int) {
+            let i = (y * w + x) * 4
+            return (Int(px[i]), Int(px[i + 1]), Int(px[i + 2]), Int(px[i + 3]))
+        }
+        func same(_ a: (Int, Int, Int, Int), _ b: (Int, Int, Int, Int)) -> Bool {
+            if a.3 < 8 && b.3 < 8 { return true }  // both transparent
+            let t = 14
+            return abs(a.0 - b.0) <= t && abs(a.1 - b.1) <= t && abs(a.2 - b.2) <= t && abs(a.3 - b.3) <= t
+        }
+        func rowPlain(_ y: Int, _ ref: (Int, Int, Int, Int), _ x0: Int, _ x1: Int) -> Bool {
+            var x = x0
+            while x < x1 { if !same(color(x, y), ref) { return false }; x += 1 }
+            return true
+        }
+        func columnPlain(_ x: Int, _ ref: (Int, Int, Int, Int), _ y0: Int, _ y1: Int) -> Bool {
+            var y = y0
+            while y < y1 { if !same(color(x, y), ref) { return false }; y += 1 }
+            return true
+        }
+        var top = 0, bottom = h, left = 0, right = w
+        let topRef = color(0, 0), bottomRef = color(0, h - 1)
+        while top < bottom - 1, rowPlain(top, topRef, 0, w) { top += 1 }
+        while bottom - 1 > top, rowPlain(bottom - 1, bottomRef, 0, w) { bottom -= 1 }
+        let leftRef = color(0, top), rightRef = color(w - 1, top)
+        while left < right - 1, columnPlain(left, leftRef, top, bottom) { left += 1 }
+        while right - 1 > left, columnPlain(right - 1, rightRef, top, bottom) { right -= 1 }
+        guard top > 0 || left > 0 || bottom < h || right < w, right - left >= 4, bottom - top >= 4 else { return nil }
+        return CGRect(x: CGFloat(left) / scale, y: CGFloat(top) / scale, width: CGFloat(right - left) / scale, height: CGFloat(bottom - top) / scale)
     }
 
     /// The fill color for `image`, nil = transparent.
@@ -161,6 +323,7 @@ final class CropState {
 
     /// Final size in pixels (Image size).
     var outputPixels: CGSize {
+        if let p = platform { return CGSize(width: p.width, height: p.height) }
         let w = rect.width * pixelScale * outputScaleX, h = rect.height * pixelScale * outputScaleY
         // Past the limit both sides shrink alike, so the shape stays (each side capped on its own squashed it).
         let down = min(1, Self.maxPixels / max(w, 1), Self.maxPixels / max(h, 1))
@@ -170,6 +333,7 @@ final class CropState {
     /// Picks a ratio from the menu: the frame shrinks around its center to it. Custom Ratio takes the frame's
     /// current ratio.
     func apply(_ ratio: Ratio) {
+        platform = nil
         if self.ratio == .customRatio, let t = typedRatio, t.width > 0, t.height > 0 { lastCustomRatio = t }
         typedRatio = nil
         if ratio == .customRatio {
@@ -206,11 +370,75 @@ final class CropState {
             return CGSize(width: CGFloat(Double(a) ?? 0), height: CGFloat(Double(b) ?? 0))
         }()
         if width { t.width = max(value ?? 0, 0) } else { t.height = max(value ?? 0, 0) }
+        platform = nil
         ratio = .customRatio
         typedRatio = t
         guard t.width > 0, t.height > 0 else { return }
         lastCustomRatio = t
         fitRatio(keepWidth: !width)
+    }
+
+    /// Picks an exact size: the frame takes its shape around its middle; the result is scaled to exactly that size.
+    func apply(_ size: PlatformSize) {
+        platform = size
+        typedRatio = nil
+        fitRatio(keepWidth: nil)
+    }
+
+    /// Typed in the frame fields (pixels): the frame's position or size. With a fixed shape the other side follows.
+    func setFrame(x: CGFloat? = nil, y: CGFloat? = nil, width: CGFloat? = nil, height: CGFloat? = nil) {
+        var r = rect
+        if let x { r.origin.x = x / pixelScale }
+        if let y { r.origin.y = y / pixelScale }
+        if let width, width > 0 {
+            r.size.width = width / pixelScale
+            if let ratio = ratioValue { r.size.height = r.width / ratio }
+        }
+        if let height, height > 0 {
+            r.size.height = height / pixelScale
+            if let ratio = ratioValue { r.size.width = r.height * ratio }
+        }
+        rect = r
+        clamp()
+    }
+
+    /// Resize: the size as a factor of the current one, both sides alike.
+    func setScale(_ factor: CGFloat) {
+        guard factor > 0 else { return }
+        lockOutputRatio = true
+        outputScaleX = factor
+        outputScaleY = factor
+    }
+
+    /// Resize › Fit within: no wider (or taller) than `limit` pixels; smaller images keep their size.
+    func fit(within limit: CGFloat, width: Bool) {
+        let side = (width ? rect.width : rect.height) * pixelScale
+        guard limit > 0, side > 0 else { return }
+        setScale(min(1, limit / side))
+    }
+
+    /// Resize: the result's size, with the room added around it.
+    var resizedPixels: CGSize {
+        let o = outputPixels
+        return CGSize(width: o.width + padding.left + padding.right, height: o.height + padding.top + padding.bottom)
+    }
+
+    /// Resize: nothing would change.
+    var resizeIsIdentity: Bool {
+        padding.isEmpty && outputPixels == CGSize(width: (rect.width * pixelScale).rounded(), height: (rect.height * pixelScale).rounded())
+    }
+
+    /// Resize: the whole image at the new size (smooth or sharp), then the room around it, filled.
+    func renderResized(_ image: CGImage) -> CGImage? {
+        let out = outputPixels, total = resizedPixels
+        let w = Int(total.width), h = Int(total.height)
+        guard w > 0, h > 0, total.width <= Self.maxPixels, total.height <= Self.maxPixels,
+              let ctx = ImageProcessing.context(width: w, height: h, colorSpace: image.colorSpace) else { return nil }
+        ctx.interpolationQuality = resampling == .sharp ? .none : .high
+        if !padding.isEmpty, let color = fillColor(for: image) { ctx.setFillColor(color); ctx.fill(CGRect(x: 0, y: 0, width: w, height: h)) }
+        // Bottom-up: the bottom padding is the image's y.
+        ctx.draw(image, in: CGRect(x: padding.left, y: padding.bottom, width: out.width, height: out.height))
+        return ctx.makeImage()
     }
 
     /// Makes the frame match `ratioValue`: changes the height (keepWidth true), the width (false), or shrinks
@@ -343,7 +571,7 @@ final class CropOverlayView: NSView {
     }
 
     private func observe() {
-        withObservationTracking { _ = state.rect } onChange: { [weak self] in
+        withObservationTracking { _ = state.rect; _ = state.grid; _ = state.isDragging; _ = state.straighten } onChange: { [weak self] in
             DispatchQueue.main.async { self?.needsDisplay = true; self?.window?.invalidateCursorRects(for: self!); self?.observe() }
         }
     }
@@ -365,13 +593,18 @@ final class CropOverlayView: NSView {
         ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.85).cgColor)
         ctx.setLineWidth(1 / m)
         ctx.stroke(r)
-        ctx.setStrokeColor(NSColor.white.withAlphaComponent(0.45).cgColor)
-        for i in 1...2 {
-            let x = r.minX + r.width * CGFloat(i) / 3, y = r.minY + r.height * CGFloat(i) / 3
-            ctx.move(to: CGPoint(x: x, y: r.minY)); ctx.addLine(to: CGPoint(x: x, y: r.maxY))
-            ctx.move(to: CGPoint(x: r.minX, y: y)); ctx.addLine(to: CGPoint(x: r.maxX, y: y))
+        // The grid: thirds (Always, or While dragging); while straightened a finer one to line things up against.
+        let straightening = state.straighten != 0 && state.grid != .off
+        if straightening || state.grid == .always || (state.grid == .dragging && state.isDragging) {
+            let n = straightening ? 9 : 3
+            ctx.setStrokeColor(NSColor.white.withAlphaComponent(straightening ? 0.3 : 0.45).cgColor)
+            for i in 1..<n {
+                let x = r.minX + r.width * CGFloat(i) / CGFloat(n), y = r.minY + r.height * CGFloat(i) / CGFloat(n)
+                ctx.move(to: CGPoint(x: x, y: r.minY)); ctx.addLine(to: CGPoint(x: x, y: r.maxY))
+                ctx.move(to: CGPoint(x: r.minX, y: y)); ctx.addLine(to: CGPoint(x: r.maxX, y: y))
+            }
+            ctx.strokePath()
         }
-        ctx.strokePath()
 
         // Corner brackets and edge bars.
         ctx.setStrokeColor(NSColor.white.cgColor)
@@ -432,6 +665,7 @@ final class CropOverlayView: NSView {
         let p = convert(event.locationInWindow, from: nil)
         guard let e = edges(at: p) else { drag = .none; return }
         drag = e.isEmpty ? .move(start: p, original: state.rect) : .edge(e)
+        state.isDragging = true
         if e.isEmpty { NSCursor.closedHand.set() } else { reportHandle(e, pointer: p) }
     }
 
@@ -491,6 +725,7 @@ final class CropOverlayView: NSView {
     override func mouseUp(with event: NSEvent) {
         let dragged: Bool = { if case .none = drag { false } else { true } }()
         drag = .none
+        state.isDragging = false
         window?.invalidateCursorRects(for: self)
         onHandleDragEnd?()
         if dragged { onRectChange?(false) }

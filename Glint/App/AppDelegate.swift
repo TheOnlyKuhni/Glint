@@ -198,6 +198,17 @@ enum MainMenu {
         viewItem.submenu = view
         main.addItem(viewItem)
 
+        // The screenshot editor's Rotate and Flip (also in its bottom bar).
+        let imageItem = NSMenuItem()
+        let image = NSMenu(title: "Image")
+        image.addItem(withTitle: "Rotate Right", action: #selector(AnnotateWindowController.rotateRight(_:)), keyEquivalent: "")
+        image.addItem(withTitle: "Rotate Left", action: #selector(AnnotateWindowController.rotateLeft(_:)), keyEquivalent: "")
+        image.addItem(.separator())
+        image.addItem(withTitle: "Flip Horizontally", action: #selector(AnnotateWindowController.flipHorizontally(_:)), keyEquivalent: "")
+        image.addItem(withTitle: "Flip Vertically", action: #selector(AnnotateWindowController.flipVertically(_:)), keyEquivalent: "")
+        imageItem.submenu = image
+        main.addItem(imageItem)
+
         let windowItem = NSMenuItem()
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
