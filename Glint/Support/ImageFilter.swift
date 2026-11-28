@@ -1,8 +1,8 @@
 import AppKit
 import CoreImage
 
-/// A color look for a screenshot (Annotate's Filters) or a stretch of video (the video editor's Filters): a preset at
-/// some strength, or custom adjustments. It is only built-in, single-input Core Image filters, so the same chain
+/// A color look for a screenshot (Annotate's Filters) or a stretch of video (the video editor's Filters): the
+/// adjustment sliders and tint. A preset is only a set of those values; `preset` names the one they match, or Custom. It is only built-in, single-input Core Image filters, so the same chain
 /// filters the editors' layers live (`contentFilters`) and the exported pixels.
 nonisolated struct ImageFilter: Codable, Equatable, Sendable {
     enum Preset: String, Codable, CaseIterable, Sendable {
@@ -52,9 +52,12 @@ nonisolated struct ImageFilter: Codable, Equatable, Sendable {
         var tint: UInt32 = 0x2F7BEA
         var tintAmount: Double = 0
 
-        func scaled(_ k: Double) -> Adjustments {
-            Adjustments(brightness: brightness * k, contrast: contrast * k, saturation: saturation * k, warmth: warmth * k,
-                        sepia: sepia * k, tint: tint, tintAmount: tintAmount * k)
+        /// Equal looks: the tint color only counts while there is some tint.
+        func looksLike(_ other: Adjustments) -> Bool {
+            func close(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.0005 }
+            return close(brightness, other.brightness) && close(contrast, other.contrast) && close(saturation, other.saturation)
+                && close(warmth, other.warmth) && close(sepia, other.sepia) && close(tintAmount, other.tintAmount)
+                && (tintAmount == 0 || tint == other.tint)
         }
     }
 
@@ -62,17 +65,38 @@ nonisolated struct ImageFilter: Codable, Equatable, Sendable {
     /// annotations too).
     enum Scope: String, Codable, Sendable { case content, everything }
 
+    /// The preset the values match, or Custom.
     var preset: Preset = .none
-    /// How strongly a preset applies (0…1).
-    var amount: Double = 1
-    /// The Custom look.
-    var custom = Adjustments()
+    /// The look itself.
+    var adjustments = Adjustments()
     var scope: Scope = .content
+    /// Custom was picked by hand: it stays Custom (although the values still match the previous preset) until a value
+    /// changes.
+    var heldCustom = false
 
     static let none = ImageFilter()
 
-    var effective: Adjustments { preset == .custom ? custom : preset.adjustments.scaled(amount) }
-    var isIdentity: Bool { effective == Adjustments(tint: effective.tint) }
+    var effective: Adjustments { adjustments }
+    var isIdentity: Bool { adjustments.looksLike(Adjustments()) }
+
+    /// The preset whose values these are (None for no change), if any.
+    static func matchingPreset(_ a: Adjustments) -> Preset? {
+        Preset.allCases.first { $0 != .custom && $0.adjustments.looksLike(a) }
+    }
+
+    /// Picking a preset: its values; picking Custom: the current values, held as Custom.
+    mutating func pick(_ p: Preset) {
+        preset = p
+        heldCustom = p == .custom
+        if p != .custom { adjustments = p.adjustments }
+    }
+
+    /// Changing a value: Custom, unless the values now match a preset.
+    mutating func change(_ change: (inout Adjustments) -> Void) {
+        change(&adjustments)
+        heldCustom = false
+        preset = Self.matchingPreset(adjustments) ?? .custom
+    }
 
     /// The filter chain (new instances each time: CIFilter isn't thread-safe). Empty when it changes nothing.
     func ciFilters() -> [CIFilter] {
@@ -126,7 +150,7 @@ nonisolated extension ImageFilter {
     /// Settings saved before a field existed take its default.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self), d = ImageFilter()
-        self.init(preset: c.value(.preset, or: d.preset), amount: c.value(.amount, or: d.amount), custom: c.value(.custom, or: d.custom),
-                  scope: c.value(.scope, or: d.scope))
+        self.init(preset: c.value(.preset, or: d.preset), adjustments: c.value(.adjustments, or: d.adjustments),
+                  scope: c.value(.scope, or: d.scope), heldCustom: c.value(.heldCustom, or: d.heldCustom))
     }
 }

@@ -192,7 +192,6 @@ private struct FilterPanel: View {
         VStack(alignment: .leading, spacing: 14) {
             PanelTitle(title: "Filters", subtitle: "Give the screenshot a color look, or the whole image with its background.")
             FilterControls(filter: Binding(get: { doc.filter }, set: { doc.changeFilter(to: $0) }), sample: sample,
-                           scopeTitles: ["Screenshot", "Everything"],
                            scopeHelps: ["Only the screenshot", "The screenshot, its background and the annotations"])
         }
         .task(id: ObjectIdentifier(doc.baseImage)) { sample = FilterControls.sample(of: doc.baseImage) }

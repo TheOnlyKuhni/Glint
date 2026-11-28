@@ -333,7 +333,8 @@ extension CaptureItem {
     }
 }
 
-/// Tooltip that appears after ~1s of hovering, also in non-activating panels where native tooltips don't show.
+/// Tooltip that appears as soon as the pointer is on the control, also in non-activating panels where native
+/// tooltips don't show.
 /// It floats in its own little window, so it can reach past the edges of the card it belongs to.
 struct DelayedHint: ViewModifier {
     let text: String
@@ -347,8 +348,9 @@ struct DelayedHint: ViewModifier {
             .onHover { hovering in
                 task?.cancel()
                 if hovering {
+                    // On the next run loop pass: the anchor view knows its place on screen by then.
                     task = Task { @MainActor in
-                        try? await Task.sleep(for: .seconds(1))
+                        await Task.yield()
                         if !Task.isCancelled { HintPanel.show(text, near: anchor.view, above: above) }
                     }
                 } else {

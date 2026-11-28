@@ -3,8 +3,8 @@ import AppKit
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static func main() {
-        // Native tooltips (.help, toolTip) appear after 1 s like Glint's own hints (the system default is slower).
-        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 1000])
+        // Native tooltips (.help, toolTip) appear right away, like Glint's own hints (the system waits about a second).
+        UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 10])
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

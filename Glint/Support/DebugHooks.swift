@@ -23,6 +23,7 @@ import ScreenCaptureKit
 ///     glint://debug-quick-access?path=&hover=1   (a file as a Quick Access card, with its buttons showing)
 ///     glint://debug-settings?pane=screenshots   (a Settings pane)
 ///     glint://debug-history   (opens the Capture History)
+///     glint://debug-open?path=   (a video in the video editor)
 ///     glint://debug-support-note   (the 50th-capture support note, right away)
 ///     glint://debug-state   (logs the frontmost video editor's playhead and timeline scroll)
 ///     glint://debug-key?…&queue=1   (through the app's event queue, so event monitors see it)
@@ -63,6 +64,11 @@ enum DebugHooks {
             // The frontmost screenshot editor: straighten=8 (Crop), scale=0.5, pad=40, sharp=1 (Resize), transform=right|left|h|v.
             guard let editor = NSApp.orderedWindows.compactMap({ $0.windowController as? AnnotateWindowController }).first else { return true }
             editor.debugApply(query)
+            return true
+        }
+        if command == "debug-open", let path = query["path"] {
+            // A video in the video editor (images open with `open -a`).
+            VideoEditorWindowController.open(url: URL(fileURLWithPath: path))
             return true
         }
         if command == "debug-history" {

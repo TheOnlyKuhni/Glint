@@ -77,7 +77,7 @@ private struct ToolCellStyle: ButtonStyle {
     }
 }
 
-/// Hosts the picker and registers a native tooltip for each tool (shown after the usual hover delay).
+/// Hosts the picker and registers a native tooltip for each tool (shown right away, like every tooltip).
 final class ToolPickerHostingView: NSHostingView<ToolPicker> {
     private var tooltipBounds: CGRect = .zero
 

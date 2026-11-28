@@ -559,16 +559,20 @@ final class QuickAccessManager {
             window.makeKeyAndOrderFront(nil)
             window.performClose(nil)
             guard self.entries.contains(where: { $0 === entry }), window.isVisible else { return }
-            if window.attachedSheet != nil {
-                // The video editor asks in a sheet: Cancel there keeps the editor (and the card).
-                let observer = OneShotObserver()
-                observer.token = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { _ in
-                    observer.remove()
-                    DispatchQueue.main.async { if window.isVisible { self.unpark(entry) } }
-                }
-            } else {
-                self.unpark(entry)  // the close was cancelled
-            }
+            self.waitForSheets(on: window, entry)
+        }
+    }
+
+    /// The video editor asks in a sheet, and Save or Export… follow it with another (saving, export settings): the
+    /// card waits until no sheet is left. The editor still open then means the close was cancelled: the card comes back.
+    private func waitForSheets(on window: NSWindow, _ entry: Entry) {
+        guard window.isVisible, entries.contains(where: { $0 === entry }) else { return }
+        guard window.attachedSheet != nil else { unpark(entry); return }
+        let observer = OneShotObserver()
+        observer.token = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { [weak self] _ in
+            observer.remove()
+            // A moment later: the next sheet (if any) is attached by then, or the editor has closed.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.waitForSheets(on: window, entry) }
         }
     }
 

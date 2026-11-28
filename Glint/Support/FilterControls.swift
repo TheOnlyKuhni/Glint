@@ -1,84 +1,105 @@
 import SwiftUI
 
 /// The Filters controls of Annotate and the video editor: what the filter covers, the presets (as previews of
-/// `sample`), the preset's strength, and the adjustments (moving one makes the look Custom, starting from the preset).
+/// `sample`), and the adjustments under "Adjust" (hidden until opened). A preset is a set of adjustment values:
+/// changing a value makes the look Custom, or the preset it now matches.
 struct FilterControls: View {
     @Binding var filter: ImageFilter
     /// A small picture the preset previews are made of.
     let sample: CGImage?
-    /// "Screenshot" / "Video", then "Everything" / "Whole Frame", with their tooltips.
-    let scopeTitles: [String]
+    /// Tooltips of "Capture" and "Everything".
     let scopeHelps: [String]
     @State private var previews: [ImageFilter.Preset: CGImage] = [:]
+    @State private var showsAdjust = false
 
     private static let blue = Color(.displayP3, red: 0x34 / 255.0, green: 0x78 / 255.0, blue: 0xF6 / 255.0)
-    private static let line = Color(red: 0x30 / 255.0, green: 0x30 / 255.0, blue: 0x30 / 255.0)
     private static let tints: [UInt32] = [0x2F7BEA, 0x1FB5A8, 0x7B4DE0, 0xE0458F, 0xF08A24, 0x3BAA4F]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            ChoiceButtons(titles: scopeTitles, selected: filter.scope == .content ? 0 : 1, helps: scopeHelps) {
-                filter.scope = $0 == 0 ? .content : .everything
-            }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
-                ForEach(ImageFilter.Preset.allCases, id: \.self) { preset in tile(preset) }
-            }
-            if filter.preset != .none, filter.preset != .custom {
-                FilterSlider(title: "Strength", value: $filter.amount, range: 0...1)
-                    .help("How strongly the preset applies")
-            }
-            Divider().overlay(Self.line)
-            Text("Adjust").font(.system(size: 12.5)).foregroundStyle(Color(white: 0.62))
-            FilterSlider(title: "Brightness", value: adjustment(\.brightness), range: -1...1)
-            FilterSlider(title: "Contrast", value: adjustment(\.contrast), range: -1...1)
-            FilterSlider(title: "Saturation", value: adjustment(\.saturation), range: -1...1)
-            FilterSlider(title: "Warmth", value: adjustment(\.warmth), range: -1...1)
-            FilterSlider(title: "Sepia", value: adjustment(\.sepia), range: 0...1)
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 9) {
-                    Text("Tint").font(.system(size: 12.5)).foregroundStyle(Color(white: 0.62)).frame(width: 40, alignment: .leading)
-                    ForEach(Self.tints, id: \.self) { hex in tintButton(hex) }
-                    Button {
-                        ColorPanelBridge.shared.open { adjustment(\.tint).wrappedValue = AnnotationColor($0).hex }
-                    } label: {
-                        Circle().fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center))
-                            .frame(width: 19, height: 19)
-                    }
-                    .buttonStyle(HoverButtonStyle(lift: 1.18)).help("Any tint color")
+            VStack(alignment: .leading, spacing: 8) {
+                EditorSubheading("Scope")
+                ChoiceButtons(titles: ["Capture", "Everything"], selected: filter.scope == .content ? 0 : 1, helps: scopeHelps) {
+                    filter.scope = $0 == 0 ? .content : .everything
                 }
-                FilterSlider(title: "Tint Amount", value: adjustment(\.tintAmount), range: 0...1)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                EditorSubheading("Presets")
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 12) {
+                    ForEach(ImageFilter.Preset.allCases, id: \.self) { preset in tile(preset) }
+                }
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                Button { withAnimation(.easeOut(duration: 0.15)) { showsAdjust.toggle() } } label: {
+                    HStack(spacing: 5) {
+                        EditorSubheading("Adjust")
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(Color(white: 0.62))
+                            .rotationEffect(.degrees(showsAdjust ? 0 : -90))
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(showsAdjust ? "Hide the adjustments" : "Brightness, contrast, saturation, warmth, sepia and tint")
+                if showsAdjust {
+                    FilterSlider(title: "Brightness", value: adjustment(\.brightness), range: -1...1)
+                    FilterSlider(title: "Contrast", value: adjustment(\.contrast), range: -1...1)
+                    FilterSlider(title: "Saturation", value: adjustment(\.saturation), range: -1...1)
+                    FilterSlider(title: "Warmth", value: adjustment(\.warmth), range: -1...1)
+                    FilterSlider(title: "Sepia", value: adjustment(\.sepia), range: 0...1)
+                    VStack(alignment: .leading, spacing: 10) {
+                        EditorSubheading("Tint")
+                        HStack(spacing: 9) {
+                            ForEach(Self.tints, id: \.self) { hex in tintButton(hex) }
+                            Button {
+                                ColorPanelBridge.shared.open { adjustment(\.tint).wrappedValue = AnnotationColor($0).hex }
+                            } label: {
+                                Circle().fill(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center))
+                                    .frame(width: 19, height: 19)
+                            }
+                            .buttonStyle(HoverButtonStyle(lift: 1.18)).help("Any tint color")
+                        }
+                        FilterSlider(title: "Tint Amount", value: adjustment(\.tintAmount), range: 0...1)
+                    }
+                }
             }
         }
         .task(id: sample.map(ObjectIdentifier.init)) { makePreviews() }
-        .onChange(of: filter.custom) { _, _ in previews[.custom] = sample.map { ImageFilter(preset: .custom, custom: filter.custom).apply($0) } }
+        .onChange(of: filter.adjustments) { _, value in
+            previews[.custom] = sample.map { ImageFilter(adjustments: value).apply($0) }
+        }
     }
 
     private func tile(_ preset: ImageFilter.Preset) -> some View {
         let selected = filter.preset == preset
-        return Button {
-            filter.preset = preset
-            if preset != .custom { filter.amount = 1 }
-        } label: {
+        return Button { filter.pick(preset) } label: {
             VStack(spacing: 5) {
-                Group {
-                    if let image = previews[preset] { Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fill) }
-                    else { Color.gray.opacity(0.3) }
-                }
-                .frame(height: 46).frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(selected ? Self.blue : .clear, lineWidth: 2).padding(-3))
+                // A fixed-size box the preview fills (cropped), so wide or tall samples never spill into their neighbors.
+                Color.clear
+                    .frame(height: 46).frame(maxWidth: .infinity)
+                    .overlay {
+                        if let image = previews[preset] { Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fill) }
+                        else { Color.gray.opacity(0.3) }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(selected ? Self.blue : .clear, lineWidth: 2).padding(-3))
                 Text(preset.title).font(.system(size: 11.5, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Color.white : Color(white: 0.7))
+                    .lineLimit(1)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(HoverButtonStyle())
-        .help(preset == .custom ? "Your own adjustments" : preset == .none ? "No filter" : "\(preset.title) filter")
+        .help(preset == .custom ? "Your own adjustments, starting from the current look" : preset == .none ? "No filter" : "\(preset.title) filter")
     }
 
     private func tintButton(_ hex: UInt32) -> some View {
-        let a = filter.effective
-        return Button { adjustment(\.tint).wrappedValue = hex; if a.tintAmount == 0 { adjustment(\.tintAmount).wrappedValue = 0.35 } } label: {
+        let a = filter.adjustments
+        return Button {
+            var next = filter
+            next.change { $0.tint = hex; if $0.tintAmount == 0 { $0.tintAmount = 0.35 } }
+            filter = next
+        } label: {
             Circle().fill(Color(nsColor: BackgroundPalette.nsColor(hex))).frame(width: 19, height: 19)
                 .overlay(Circle().strokeBorder(a.tintAmount > 0 && a.tint == hex ? Self.blue : .clear, lineWidth: 2).padding(-3))
         }
@@ -86,12 +107,11 @@ struct FilterControls: View {
         .help("Tint color")
     }
 
-    /// An adjustment as the current look shows it; changing it makes the look Custom, starting from what showed.
+    /// An adjustment; changing it makes the look Custom, or the preset whose values it now has.
     private func adjustment<V>(_ key: WritableKeyPath<ImageFilter.Adjustments, V>) -> Binding<V> {
-        Binding(get: { filter.effective[keyPath: key] }, set: { value in
+        Binding(get: { filter.adjustments[keyPath: key] }, set: { value in
             var next = filter
-            if next.preset != .custom { next.custom = next.effective; next.preset = .custom }
-            next.custom[keyPath: key] = value
+            next.change { $0[keyPath: key] = value }
             filter = next
         })
     }
@@ -112,7 +132,7 @@ struct FilterControls: View {
         guard let sample else { previews = [:]; return }
         var result: [ImageFilter.Preset: CGImage] = [:]
         for preset in ImageFilter.Preset.allCases {
-            result[preset] = ImageFilter(preset: preset, custom: filter.custom).apply(sample)
+            result[preset] = ImageFilter(adjustments: preset == .custom ? filter.adjustments : preset.adjustments).apply(sample)
         }
         previews = result
     }
@@ -135,5 +155,14 @@ private struct FilterSlider: View {
             StepSlider(value: Binding(get: { value }, set: { value = abs($0) < 0.02 && range.lowerBound < 0 ? 0 : $0 }),
                        range: range, ticks: range.lowerBound < 0 ? 5 : 5)
         }
+    }
+}
+
+/// A setting's title in both editors' sidebars (under the panel's white headline).
+struct EditorSubheading: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).font(.system(size: 12.5)).foregroundStyle(Color(white: 0.62))
     }
 }

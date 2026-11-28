@@ -552,8 +552,7 @@ private struct VideoFilterInspector: View {
                     .help("Give every segment this segment's filter")
                 }
             }
-            FilterControls(filter: binding, sample: sample, scopeTitles: ["Video", "Whole Frame"],
-                           scopeHelps: ["Only the video", "The video with its background"])
+            FilterControls(filter: binding, sample: sample, scopeHelps: ["Only the recording", "The recording with its background"])
         }
         .task { sample = await project.still(at: 0, maxSize: CGSize(width: 240, height: 240)) }
     }

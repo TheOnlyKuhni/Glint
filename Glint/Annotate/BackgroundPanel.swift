@@ -389,6 +389,8 @@ struct BackgroundPanel: View {
     private func select(_ fill: BackgroundStyle.Fill) {
         var bg = doc.background ?? BackgroundStyle(fill: fill)
         bg.fill = fill
+        // Without padding (or a ratio) the backdrop wouldn't show: give it some, like the video editor does.
+        if bg.paddingPoints == 0, bg.ratio == .auto { bg.padding = 0.3 }
         doc.changeBackground(to: bg)
         BackgroundStyle.lastUsed = bg
     }
