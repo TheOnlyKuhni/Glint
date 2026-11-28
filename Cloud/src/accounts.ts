@@ -17,6 +17,7 @@ import {
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { forgetAccess, setAccess } from "./access";
+import { collectionLibraryRoutes, forgetItem, listCollections } from "./collections";
 import type { Env, Install } from "./index";
 import { libraryPage, loginPage, pairPage } from "./pages";
 import { decodeURIComponentSafe, html, json, now, randomString, redirect, sha256 } from "./util";
@@ -187,6 +188,7 @@ async function join(request: Request, account: Account, env: Env): Promise<Respo
     env.DB.prepare("UPDATE uploads SET install_id = ? WHERE install_id = ?").bind(target, account.id),
     env.DB.prepare("UPDATE installs SET used_bytes = used_bytes + ? WHERE id = ?").bind(account.used_bytes, target),
     env.DB.prepare("UPDATE space_requests SET install_id = ? WHERE install_id = ?").bind(target, account.id),
+    env.DB.prepare("UPDATE collections SET account_id = ? WHERE account_id = ?").bind(target, account.id),
     ...forgetAccount(env, account.id),
     env.DB.prepare("INSERT INTO devices (id, account_id, token_hash, kind, name, created_at, last_seen) VALUES (?, ?, ?, 'mac', ?, ?, ?)")
       .bind(randomString(12), target, await sha256(token), deviceName(request, "mac"), now(), now()),
@@ -282,8 +284,8 @@ export async function webRoutes(request: Request, env: Env, url: URL): Promise<R
   if (path === "/webauthn/login/options" && method === "POST") return loginOptions(env, url);
   if (path === "/webauthn/login/verify" && method === "POST") return loginVerify(request, env, url);
 
-  if (!["/library", "/logout", "/webauthn/register/options", "/webauthn/register/verify"].includes(path)
-    && !/^\/library\/(delete|devices|passkeys|access)\//.test(path)) return null;
+  if (!["/library", "/library/collect", "/logout", "/webauthn/register/options", "/webauthn/register/verify"].includes(path)
+    && !/^\/library\/(delete|devices|passkeys|access|collections)\//.test(path)) return null;
 
   const account = await authenticateBrowser(request, env);
   if (!account) return method === "GET" ? redirect("/login") : json({ error: "unauthorized", message: "Please sign in again." }, 401);
@@ -293,6 +295,8 @@ export async function webRoutes(request: Request, env: Env, url: URL): Promise<R
     await deleteDevice(env, account.id, account.device_id);
     return redirect("/login", { "Set-Cookie": `${sessionCookie}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0` });
   }
+  const collections = await collectionLibraryRoutes(request, account, env, url);
+  if (collections) return collections;
   if (path === "/webauthn/register/options" && method === "POST") return registerOptions(account, env, url);
   if (path === "/webauthn/register/verify" && method === "POST") return registerVerify(request, account, env, url);
 
@@ -346,6 +350,7 @@ async function library(account: Account, env: Env, origin: string, problem: stri
     uploads: uploads.results as never,
     devices: devices.results.map((d) => ({ ...d, current: d.id === account.device_id })),
     passkeys: passkeys.results,
+    collections: await listCollections(env, account.id, origin),
     problem,
   }), 200, { "Cache-Control": "no-store" }, true);
 }
@@ -358,6 +363,7 @@ async function deleteUpload(env: Env, accountID: string, id: string): Promise<vo
     env.DB.prepare("DELETE FROM uploads WHERE id = ?").bind(id),
     env.DB.prepare("UPDATE installs SET used_bytes = MAX(0, used_bytes - ?) WHERE id = ?").bind(row.size, accountID),
     ...forgetAccess(env, id),
+    forgetItem(env, id),
   ]);
 }
 
@@ -480,7 +486,7 @@ export function cookie(request: Request, name: string): string | null {
 
 /** Where to go after signing in: the library, or one of the account's files (a private link that asked to sign in). */
 function safeNext(value: string | null): string {
-  return value && /^\/[A-Za-z0-9]{10}$/.test(value) ? value : "/library";
+  return value && /^(\/c)?\/[A-Za-z0-9]{10}$/.test(value) ? value : "/library";
 }
 
 function normalizeCode(code: string): string {

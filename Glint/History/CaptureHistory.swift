@@ -431,6 +431,13 @@ struct HistoryItem: View {
     private var isMarked: Bool { model.marked.contains(entry.fileURL) }
     private var cloudLink: CloudLink? { CloudShare.shared.link(for: entry.fileURL, stored: entry.cloud) }
 
+    /// What "Add to Collection" adds: the ⌘-click marked captures that are uploaded (when this one is among them), else
+    /// just this one.
+    private var collectableIDs: [String] {
+        let entries = model.marked.contains(entry.fileURL) ? model.markedEntries : [entry]
+        return entries.compactMap { CloudShare.shared.link(for: $0.fileURL, stored: $0.cloud)?.id }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             thumb
@@ -513,7 +520,7 @@ struct HistoryItem: View {
                     // Clicking it opens Who Can See.
                     Button {
                         CaptureHistory.shared.close()
-                        CloudAccessWindow.show(uploadID: link.id, name: link.name ?? entry.fileURL.lastPathComponent)
+                        CloudAccessWindow.show(.upload(link.id), name: link.name ?? entry.fileURL.lastPathComponent)
                     } label: {
                         Image(systemName: "cloud.fill")
                             .font(.system(size: 10, weight: .bold))
@@ -575,10 +582,15 @@ struct HistoryItem: View {
             Divider()
             if let link = cloudLink {
                 Button("Copy Link") { CloudShare.shared.copy(link) }
-                Button("Open Link") { CloudShare.openOwned(uploadID: link.id, fallback: link.url) }
+                Button("Open Link") { CloudShare.openOwned(.upload(link.id), fallback: link.url) }
+                Button(collectableIDs.count > 1 ? "Add \(collectableIDs.count) Uploads to a Collection..." : "Add to Collection...") {
+                    let ids = collectableIDs
+                    CaptureHistory.shared.close()
+                    CollectionPickerWindow.show(uploadIDs: ids)
+                }
                 Button("Who Can See...") {
                     CaptureHistory.shared.close()
-                    CloudAccessWindow.show(uploadID: link.id, name: link.name ?? entry.fileURL.lastPathComponent)
+                    CloudAccessWindow.show(.upload(link.id), name: link.name ?? entry.fileURL.lastPathComponent)
                 }
                 Button("Delete Upload...") { CloudShare.shared.deleteUpload(of: entry.fileURL) }
             } else {

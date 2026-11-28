@@ -12,6 +12,7 @@ struct CloudSettingsView: View {
     @State private var requestingSpace = false
     @State private var uploads: [GlintCloud.RemoteUpload] = []
     @State private var account: GlintCloud.Account?
+    @State private var collections: [GlintCloud.Collection] = []
     /// Captures in the history by the id of their upload, for thumbnails.
     @State private var localFiles: [String: URL] = [:]
     @State private var pendingDelete: GlintCloud.RemoteUpload?
@@ -77,6 +78,8 @@ struct CloudSettingsView: View {
                     }
                 }
             }
+
+            if usage != nil { CloudCollectionsSection(collections: collections) { Task { await refresh() } } }
 
             CloudAccountSections(account: account) { Task { await refresh() } }
 
@@ -156,6 +159,7 @@ struct CloudSettingsView: View {
             usage = try await GlintCloud.usage()
             uploads = try await GlintCloud.uploads()
             account = try await GlintCloud.account()
+            collections = try await GlintCloud.collections()
             localFiles = Dictionary(HistoryStore.shared.entries().compactMap { entry in entry.cloud.map { ($0.id, entry.fileURL) } },
                                     uniquingKeysWith: { first, _ in first })
             loadError = nil
@@ -259,10 +263,10 @@ private struct UploadRow: View {
                 Toast.show(title: "Copied", detail: text)
             } label: { Image(systemName: "doc.on.doc") }
                 .help("Copy the link")
-            Button { CloudAccessWindow.show(uploadID: upload.id, name: upload.name) } label: { Image(systemName: upload.visibility.symbol) }
+            Button { CloudAccessWindow.show(.upload(upload.id), name: upload.name) } label: { Image(systemName: upload.visibility.symbol) }
                 .help("Who can see it: \(upload.visibility.title)")
             Button {
-                if upload.visibility == .everyone { NSWorkspace.shared.open(upload.url) } else { CloudShare.openOwned(uploadID: upload.id, fallback: upload.url) }
+                if upload.visibility == .everyone { NSWorkspace.shared.open(upload.url) } else { CloudShare.openOwned(.upload(upload.id), fallback: upload.url) }
             } label: { Image(systemName: "safari") }
                 .help("Open the share page")
             Button(action: onDelete) { Image(systemName: "trash") }

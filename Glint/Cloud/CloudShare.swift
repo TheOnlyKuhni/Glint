@@ -68,10 +68,10 @@ final class CloudShare {
 
     func accessChanged() { accessVersion += 1 }
 
-    /// Opens one of this Mac's uploads in the browser, signed in, so files that aren't public open too.
-    static func openOwned(uploadID: String, fallback: URL) {
+    /// Opens one of this account's uploads or collections in the browser, signed in, so ones that aren't public open too.
+    static func openOwned(_ item: GlintCloud.CloudItem, fallback: URL) {
         Task {
-            let url = (try? await GlintCloud.libraryLink(uploadID: uploadID)) ?? fallback
+            let url = (try? await GlintCloud.libraryLink(opening: item)) ?? fallback
             NSWorkspace.shared.open(url)
         }
     }

@@ -87,7 +87,34 @@ const style = `
   .icon-button.danger:hover { background: #3a2222; color: #ff8a80; }
   .icon-button .done { display: none; color: #4cc38a; }
   .icon-button.copied .done { display: block; } .icon-button.copied .idle { display: none; }
+  .pick { position: absolute; top: 8px; left: 8px; z-index: 2; cursor: pointer; opacity: 0; transition: opacity .15s; }
+  .tile:hover .pick, .pick:has(input:checked), body.selecting .pick { opacity: 1; }
+  .pick input { position: absolute; opacity: 0; pointer-events: none; }
+  .pick span { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: transparent;
+               background: rgb(0 0 0 / 45%); border: 2px solid rgb(255 255 255 / 85%); backdrop-filter: blur(4px); }
+  .pick input:checked + span { background: var(--accent); border-color: #fff; color: #fff; }
+  .pick span svg { width: 14px; height: 14px; }
+  .tile:has(.pick input:checked) { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .collect-bar { position: fixed; left: 50%; bottom: 18px; transform: translate(-50%, 140%); display: flex; align-items: center;
+                 gap: 8px; padding: 8px 8px 8px 16px; border-radius: 16px; background: #222; border: 1px solid #3a3a3a;
+                 box-shadow: 0 18px 50px rgb(0 0 0 / 60%); transition: transform .2s; z-index: 30; max-width: calc(100vw - 20px); }
+  body.selecting .collect-bar { transform: translate(-50%, 0); }
+  .collect-bar .count { font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .collect-bar select, .collect-bar input { height: 32px; border-radius: 8px; border: 1px solid #3a3a3a; background: #141414;
+                                            color: var(--text); font: inherit; font-size: 13px; padding: 0 10px; min-width: 0; }
+  .collect-bar input { width: 180px; }
+  .collect-bar button { height: 32px; white-space: nowrap; }
+  .tile .thumb.covers { display: grid; gap: 2px; background: #0e0e0e; }
+  .covers-2 { grid-template-columns: 1fr 1fr; } .covers-3, .covers-4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+  .covers-3 img:first-child { grid-row: span 2; }
+  .covers img { width: 100%; height: 100%; object-fit: cover; min-height: 0; }
+  a.chip { text-decoration: none; }
+  .owner-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 6px; }
+  header .icon-button { flex: none; }
   @media (max-width: 560px) {
+    .collect-bar { left: 10px; right: 10px; transform: translateY(140%); flex-wrap: wrap; }
+    body.selecting .collect-bar { transform: none; }
+    .collect-bar input { width: auto; flex: 1; }
     .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
     .panel, .panel.flip { position: fixed; left: 10px; right: 10px; bottom: 10px; top: auto; width: auto; padding: 8px 8px 12px; }
     .menu[open]::before { content: ""; position: fixed; inset: 0; background: rgb(0 0 0 / 45%); }
@@ -102,7 +129,7 @@ const style = `
   .row .grow { flex: 1; min-width: 0; }
   .row form { margin: 0; }
   .code { font: 600 22px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 2px; text-transform: uppercase; text-align: center; }
-  .wide { max-width: 1100px; }
+  .wide { max-width: 1100px; width: 100%; }
   .beta { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; }
 `;
 
@@ -229,13 +256,14 @@ export function pairPage(code: string, problem = "", next = "/library"): string 
 }
 
 /** A file that isn't public, for someone who can't see it (yet). */
-export function lockedPage(id: string, visibility: string, problem = ""): string {
-  const signIn = `<p class="hint">Is it yours? <a href="/login?next=/${id}">Sign in to your library</a>.</p>`;
+export function lockedPage(path: string, kind: "file" | "collection", visibility: string, problem = ""): string {
+  const thing = kind === "file" ? "file" : "collection";
+  const signIn = `<p class="hint">Is it yours? <a href="/login?next=${path}">Sign in to your library</a>.</p>`;
   const body = visibility === "password" ? `
-  <h1>🔒 This file needs a password</h1>
+  <h1>🔒 This ${thing} needs a password</h1>
   <p>Ask the person who shared it for the password.</p>
   ${problem ? `<p class="problem">${escape(problem)}</p>` : ""}
-  <form method="post" action="/${id}/unlock">
+  <form method="post" action="${path}/unlock">
     <p><input type="password" name="password" autocomplete="off" autofocus required></p>
     <p><button type="submit">Open</button></p>
   </form>
@@ -243,8 +271,8 @@ export function lockedPage(id: string, visibility: string, problem = ""): string
   <h1>🔒 Shared with invited people</h1>
   <p>${escape(problem || "Open the invite link you were sent. Each invite link works in one browser.")}</p>
   ${signIn}` : `
-  <h1>🔒 This file is private</h1>
-  <p>Only the person who uploaded it can see it.</p>
+  <h1>🔒 This ${thing} is private</h1>
+  <p>Only the person who shared it can see it.</p>
   ${signIn}`;
   return page("Not public", `<main><div class="card">${body}</div></main>`);
 }
@@ -272,6 +300,7 @@ export function loginPage(problem = "", next = "/library"): string {
 
 interface LibraryData {
   problem: string;
+  collections: { id: string; name: string; url: string; count: number; views: number; visibility: string; cover: string[] }[];
   origin: string;
   used: number;
   quota: number;
@@ -289,11 +318,12 @@ export function libraryPage(data: LibraryData): string {
     const isVideo = u.content_type.startsWith("video/");
     const days = Math.max(1, Math.ceil((u.expires_at - Date.now() / 1000) / 86_400));
     return `<div class="tile" id="u-${u.id}">
+  <label class="pick" title="Select"><input type="checkbox" name="upload" value="${u.id}" form="collect"><span>${icon("check")}</span></label>
   <a class="thumb" href="/${u.id}">${isVideo ? `<div class="video">${icon("play")}</div>` : `<img src="${file}" alt="" loading="lazy">`}</a>
   <div class="info"><div class="title" title="${escape(u.name)}">${escape(u.name)}</div>
   <div class="sub">${megabytes(u.size)} · ${u.views} view${u.views === 1 ? "" : "s"} · ${days} day${days === 1 ? "" : "s"} left</div></div>
   <div class="tile-bar">
-    ${accessMenu(u.id, u.visibility)}
+    ${accessMenu(`/library/access/${u.id}`, u.visibility)}
     <span class="grow"></span>
     <button class="icon-button" data-copy="${data.origin}/${u.id}" title="Copy link">${icon("link", "idle")}${icon("check", "done")}</button>
     <form method="post" action="/library/delete/${u.id}" data-confirm="Delete ${escape(u.name)}? Its link stops working for everyone.">
@@ -322,7 +352,24 @@ export function libraryPage(data: LibraryData): string {
   ${data.problem ? `<p class="problem">${escape(data.problem)}</p>` : ""}
   <div class="bar"><div style="width:${percent}%"></div></div>
   <p class="hint">${megabytes(data.used)} of ${megabytes(data.quota)} used · ${data.uploads.length} upload${data.uploads.length === 1 ? "" : "s"}</p>
+
+  <h2 id="collections">Collections</h2>
+  ${data.collections.length ? `<div class="grid">${data.collections.map(collectionCard).join("\n")}</div>`
+    : '<p class="hint">Share several files with one link: select them below, then choose Add to Collection.</p>'}
+
+  <h2>Uploads</h2>
   ${data.uploads.length ? `<div class="grid">${tiles}</div>` : "<p>Nothing uploaded yet. Upload from Glint with the cloud button on a Quick Access card.</p>"}
+
+  <form id="collect" class="collect-bar" method="post" action="/library/collect">
+    <span class="count" data-selected-count>0 selected</span>
+    <select name="collection" data-collection-choice>
+      <option value="new">New collection…</option>
+      ${data.collections.map((c) => `<option value="${c.id}">${escape(c.name)}</option>`).join("")}
+    </select>
+    <input name="name" placeholder="Name, like “Login bug”" maxlength="80" data-new-name>
+    <button type="submit">Add to Collection</button>
+    <button type="button" class="small" data-action="clear-selection">Clear</button>
+  </form>
 
   <h2 id="devices">Devices</h2>
   <div class="rows">${devices}</div>
@@ -337,6 +384,92 @@ export function libraryPage(data: LibraryData): string {
 </div>`, "", true);
 }
 
+/** A collection in the library: up to four covers, name, size, its access and Copy Link. */
+function collectionCard(c: LibraryData["collections"][number]): string {
+  const mode = modes[c.visibility] ?? modes.public;
+  const covers = c.cover.length ? c.cover.map((src) => `<img src="${src}" alt="" loading="lazy">`).join("")
+    : `<div class="video">${icon("stack")}</div>`;
+  return `<div class="tile">
+  <a class="thumb covers covers-${Math.min(c.cover.length, 4)}" href="/c/${c.id}">${covers}</a>
+  <div class="info"><div class="title" title="${escape(c.name)}">${escape(c.name)}</div>
+  <div class="sub">${c.count} file${c.count === 1 ? "" : "s"} · ${c.views} view${c.views === 1 ? "" : "s"}</div></div>
+  <div class="tile-bar">
+    <a class="chip mode-${c.visibility in modes ? c.visibility : "public"}" href="/c/${c.id}" title="Who can see it: ${mode.title}">${icon(mode.icon, "mode-icon")}${mode.short}</a>
+    <span class="grow"></span>
+    <button class="icon-button" data-copy="${c.url}" title="Copy link">${icon("link", "idle")}${icon("check", "done")}</button>
+  </div>
+</div>`;
+}
+
+/** A shared collection: its files as a grid. Its owner also gets the tools: who can see it, rename, remove, delete. */
+export function collectionPage(c: { id: string; name: string }, items: Upload[], origin: string, isPublic: boolean,
+                               ownerVisibility: string | null, problem = ""): string {
+  const owner = ownerVisibility !== null;
+  const tiles = items.map((u) => {
+    const file = `/c/${c.id}/${u.id}.${u.name.split(".").pop()!.toLowerCase()}`;
+    const isVideo = u.content_type.startsWith("video/");
+    return `<div class="tile">
+  <a class="thumb" href="/c/${c.id}/${u.id}">${isVideo ? `<div class="video">${icon("play")}</div>` : `<img src="${file}" alt="" loading="lazy">`}</a>
+  <div class="info"><div class="title" title="${escape(u.name)}">${escape(u.name)}</div><div class="sub">${megabytes(u.size)}</div></div>
+  ${owner ? `<div class="tile-bar"><span class="grow"></span>
+    <form method="post" action="/library/collections/${c.id}/remove/${u.id}"><button class="icon-button danger" title="Remove from this collection">${icon("x")}</button></form></div>` : ""}
+</div>`;
+  }).join("\n");
+  const first = items.find((u) => u.content_type.startsWith("image/"));
+  const og = isPublic ? [
+    `<meta property="og:title" content="${escape(c.name)}">`,
+    `<meta property="og:site_name" content="Glint">`,
+    `<meta property="og:description" content="${items.length} file${items.length === 1 ? "" : "s"} shared with Glint">`,
+    first ? `<meta property="og:image" content="${origin}/c/${c.id}/${first.id}.${first.name.split(".").pop()!.toLowerCase()}"><meta name="twitter:card" content="summary_large_image">` : "",
+  ].join("\n") : '<meta name="robots" content="noindex, nofollow">';
+  const tools = owner ? `
+  <div class="owner-tools">
+    ${accessMenu(`/library/collections/${c.id}/access`, ownerVisibility)}
+    <button class="icon-button" data-copy="${origin}/c/${c.id}" title="Copy link">${icon("link", "idle")}${icon("check", "done")}</button>
+    <details class="menu" data-menu><summary class="chip">Rename${icon("chevron", "chevron")}</summary>
+      <div class="panel"><form method="post" action="/library/collections/${c.id}/rename" class="password-row" style="padding:6px">
+        <input name="name" value="${escape(c.name)}" maxlength="80" required><button type="submit">Save</button></form></div></details>
+    <form method="post" action="/library/collections/${c.id}/delete" data-confirm="Delete this collection? Its link stops working. The files stay in your library.">
+      <button class="icon-button danger" title="Delete collection">${icon("trash")}</button></form>
+    <a class="hint" href="/library#collections">Library</a>
+  </div>
+  ${problem ? `<p class="problem">${escape(problem)}</p>` : ""}
+  <p class="hint">Whoever can see this collection sees all its files, whatever each file's own setting is.</p>` : "";
+  return page(c.name, `
+<div class="prose wide">
+  <h1>${escape(c.name)}</h1>
+  <p class="hint">${isPublic ? "" : "🔒 Not public · "}${items.length} file${items.length === 1 ? "" : "s"}</p>
+  ${tools}
+  ${items.length ? `<div class="grid">${tiles}</div>` : '<p class="hint">This collection is empty: its files were removed or have expired.</p>'}
+</div>`, og, owner);
+}
+
+/** One file of a collection, with the way back and to its neighbors. */
+export function collectionItemPage(c: { id: string; name: string }, u: Upload, previous: Upload | null, next: Upload | null,
+                                   origin: string, isPublic: boolean): string {
+  const ext = u.name.split(".").pop()!.toLowerCase();
+  const file = `${origin}/c/${c.id}/${u.id}.${ext}`;
+  const media = u.content_type.startsWith("video/")
+    ? `<video src="${file}" controls playsinline preload="metadata"></video>`
+    : ["image/png", "image/jpeg", "image/gif"].includes(u.content_type)
+      ? `<img src="${file}" srcset="${file} ${u.scale}x" alt="${escape(u.name)}">`
+      : `<div class="card"><h1>${escape(u.name)}</h1><p>Browsers can't show this file type. Download it to open it.</p></div>`;
+  const step = (other: Upload | null, label: string, name: string) => other
+    ? `<a class="icon-button" href="/c/${c.id}/${other.id}" title="${label}">${icon(name)}</a>`
+    : `<span class="icon-button" style="opacity:.3">${icon(name)}</span>`;
+  return page(`${u.name} · ${c.name}`, `
+<header>
+  <a class="icon-button" href="/c/${c.id}" title="Back to the collection">${icon("grid")}</a>
+  <div class="grow">
+    <div class="name">${escape(u.name)}</div>
+    <div class="meta">${escape(c.name)} · ${megabytes(u.size)}</div>
+  </div>
+  ${step(previous, "Previous", "left")}${step(next, "Next", "right")}
+  <a class="button" href="${file}?download">Download</a>
+</header>
+<main>${media}</main>`, isPublic ? "" : '<meta name="robots" content="noindex, nofollow">');
+}
+
 /** Small line icons (Lucide-style strokes, drawn here). */
 const icons: Record<string, string> = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
@@ -348,6 +481,11 @@ const icons: Record<string, string> = {
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   play: '<circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z" fill="currentColor"/>',
+  x: '<path d="M6 6l12 12M18 6 6 18"/>',
+  left: '<path d="m15 6-6 6 6 6"/>',
+  right: '<path d="m9 6 6 6-6 6"/>',
+  grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+  stack: '<rect x="4" y="8" width="16" height="12" rx="2"/><path d="M7 5h10M9 2h6"/>',
 };
 
 function icon(name: string, extra = ""): string {
@@ -363,7 +501,7 @@ const modes: Record<string, { icon: string; short: string; title: string; detail
 };
 
 /** A tile's "who can see" chip and its menu. Choosing an option saves it right away. */
-function accessMenu(id: string, current: string): string {
+function accessMenu(action: string, current: string): string {
   const mode = modes[current] ?? modes.public;
   const option = (value: string) => {
     const m = modes[value];
@@ -378,8 +516,8 @@ function accessMenu(id: string, current: string): string {
     ${icon(mode.icon, "mode-icon")}${mode.short}${icon("chevron", "chevron")}</summary>
   <div class="panel">
     <div class="panel-title">Who can see it</div>
-    <form method="post" action="/library/access/${id}">${option("public")}${option("private")}</form>
-    <form method="post" action="/library/access/${id}">
+    <form method="post" action="${action}">${option("public")}${option("private")}</form>
+    <form method="post" action="${action}">
       <input type="hidden" name="visibility" value="password">
       <div class="option static mode-password${current === "password" ? " selected" : ""}">
         <span class="badge">${icon(password.icon)}</span>
@@ -466,6 +604,26 @@ document.addEventListener("click", async (event) => {
     status(error.message || String(error));
   }
 });
+
+// Selecting uploads shows the Add to Collection bar; "New collection…" shows the name field.
+function updateSelection() {
+  const picked = document.querySelectorAll('input[name="upload"]:checked').length;
+  document.body.classList.toggle("selecting", picked > 0);
+  const count = document.querySelector("[data-selected-count]");
+  if (count) count.textContent = picked + " selected";
+  const choice = document.querySelector("[data-collection-choice]");
+  const name = document.querySelector("[data-new-name]");
+  if (choice && name) name.style.display = choice.value === "new" ? "" : "none";
+}
+document.addEventListener("change", (event) => {
+  if (event.target.matches('input[name="upload"], [data-collection-choice]')) updateSelection();
+});
+document.addEventListener("click", (event) => {
+  if (!event.target.closest('[data-action="clear-selection"]')) return;
+  for (const box of document.querySelectorAll('input[name="upload"]:checked')) box.checked = false;
+  updateSelection();
+});
+document.addEventListener("DOMContentLoaded", updateSelection);
 
 // One menu at a time; a menu that would leave the window opens to the left.
 document.addEventListener("toggle", (event) => {
