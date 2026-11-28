@@ -45,7 +45,7 @@ check "opening the invite" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_u
 check "guest sees the page" "$(status -b "$tmp/guest" "$BASE/$id")" 200
 check "guest opening it again" "$(curl -s -o /dev/null -w '%{http_code}' -b "$tmp/guest" "$invite")" 303
 check "another browser can't use it" "$(status "$invite"; grep -o 'already opened' "$tmp/body")" "403already opened"
-check "invite shows who opened it" "$(status "${a[@]}" "$BASE/v1/uploads/$id/access"; grep -o '"claimedBy":"iPhone · Safari"' "$tmp/body")" '200"claimedBy":"iPhone · Safari"'
+check "invite shows who opened it" "$(status "${a[@]}" "$BASE/v1/uploads/$id/access"; grep -o '"claimedBy":"Safari on iPhone"' "$tmp/body")" '200"claimedBy":"Safari on iPhone"'
 check "revoking the invite" "$(status "${a[@]}" -X DELETE "$BASE/v1/uploads/$id/invites/$inviteID")" 200
 check "guest loses access" "$(status -b "$tmp/guest" "$BASE/$id")" 401
 

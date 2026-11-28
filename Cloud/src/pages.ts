@@ -123,11 +123,19 @@ const style = `
 
   .collections { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
   .collection-card { position: relative; display: flex; flex-direction: column; border-radius: 14px; border: 1px solid var(--line);
-                     background: linear-gradient(160deg, #272727, #1c1c1c); }
+                     background: linear-gradient(160deg, #272727, #1c1c1c);
+                     transition: border-color .15s, box-shadow .15s, background-color .15s; }
+  .collection-card:hover { border-color: #3d3d3d; background-color: #262626; box-shadow: 0 8px 24px rgb(0 0 0 / 35%), inset 0 0 0 100vmax rgb(255 255 255 / 3%); }
   .collection-card:has(.menu[open]) { z-index: 20; }
-  .collection-body { display: block; padding: 14px 14px 12px; color: var(--text); text-decoration: none;
-                     border-radius: 13px 13px 0 0; transition: background .15s; }
-  .collection-body:hover { background: rgb(255 255 255 / 3.5%); }
+  .collection-body { display: block; padding: 14px 14px 12px; color: var(--text); text-decoration: none; }
+  /* The whole card opens the collection; the buttons in its bar sit above that. */
+  .collection-body::after { content: ""; position: absolute; inset: 0; border-radius: 13px; }
+  .collection-body:focus-visible { outline: none; }
+  .collection-card:has(.collection-body:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .collection-card .tile-bar { position: relative; z-index: 1; pointer-events: none; }
+  .collection-card .tile-bar > * { pointer-events: auto; }
+  .collection-icon { transition: transform .15s; }
+  .collection-card:hover .collection-icon { transform: scale(1.06); }
   .collection-icon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; margin-bottom: 10px;
                      color: #8db8ff; background: color-mix(in srgb, var(--accent) 20%, transparent); }
   .collection-icon svg { width: 18px; height: 18px; }
@@ -427,7 +435,7 @@ export function libraryPage(data: LibraryData): string {
 /** The menu button at the top right of the library: Settings and Sign Out. */
 function accountMenu(): string {
   return `<details class="menu account-menu" data-menu>
-  <summary class="icon-button" title="Menu">${icon("more")}</summary>
+  <summary class="icon-button" title="Menu">${icon("menu")}</summary>
   <div class="panel">
     <a class="option" href="/library/settings"><span class="badge plain">${icon("gear")}</span><span class="text"><b>Settings</b><small>Devices and passkeys</small></span></a>
     <form method="post" action="/logout" data-confirm="Sign out of Glint Cloud on this device?">
@@ -450,13 +458,19 @@ export function settingsPage(section: "devices" | "passkeys", data: SettingsData
   const nav = sections.map((x) => `<a class="nav-item${x.id === section ? " selected" : ""}" href="/library/settings/${x.id}">
     <span class="nav-icon ${x.tint}">${icon(x.icon)}</span>${x.title}</a>`).join("\n");
 
-  const devices = data.devices.map((d) => `<div class="row">
+  // Glint on each Mac first, then the browsers ("Safari on iPhone"; older rows were saved as "iPhone · Safari").
+  const ordered = [...data.devices].sort((x, y) => (x.kind === "mac" ? 0 : 1) - (y.kind === "mac" ? 0 : 1) || x.created_at - y.created_at);
+  const devices = ordered.map((d) => {
+    const name = d.kind === "mac" ? d.name : d.name.replace(/^(.+) · (.+)$/, "$2 on $1");
+    const kind = d.kind === "mac" ? "Glint" : "Browser";
+    return `<div class="row">
   <span class="row-icon">${icon(d.kind === "mac" ? "laptop" : /iPhone|Android/.test(d.name) ? "phone" : "globe")}</span>
-  <div class="grow"><div>${escape(d.name)}${d.current ? ' <span class="beta">This browser</span>' : ""}</div>
-  <div class="sub hint">${d.kind === "mac" ? "Glint on a Mac" : "Browser"} · added ${date(d.created_at)} · last seen ${ago(d.last_seen)}</div></div>
+  <div class="grow"><div>${escape(name)}${d.current ? ' <span class="beta">This browser</span>' : ""}</div>
+  <div class="sub hint">${kind} · added ${date(d.created_at)} · last seen ${ago(d.last_seen)}</div></div>
   ${d.current ? "" : `<form method="post" action="/library/devices/${d.id}/remove" data-confirm="Remove ${escape(d.name)}? It's signed out of Glint Cloud.">
     <button class="small danger" type="submit">Remove</button></form>`}
-</div>`).join("\n");
+</div>`;
+  }).join("\n");
 
   const passkeys = data.passkeys.map((p) => `<div class="row">
   <span class="row-icon">${icon("key")}</span>
@@ -468,7 +482,8 @@ export function settingsPage(section: "devices" | "passkeys", data: SettingsData
 
   const content = section === "devices" ? `
     <h1>Devices</h1>
-    <p class="hint">Glint on your Macs and the browsers that show this library.</p>
+    <p class="hint">Glint on your Macs and every browser signed in to this library. Each browser signs in on its own, so a Mac
+    shows up once for Glint and once more for each browser you opened the library in.</p>
     <div class="rows">${devices}</div>
     <p class="hint">To add a phone or another computer, choose Add a Device in Glint on your Mac (Settings › Cloud).</p>` : `
     <h1>Passkeys</h1>
@@ -557,7 +572,8 @@ export function collectionPage(c: { id: string; name: string }, items: Upload[],
     <button class="icon-button" data-copy="${origin}/c/${c.id}" title="Copy link">${icon("link", "idle")}${icon("check", "done")}</button>
   </div>
   ${problem ? `<p class="problem">${escape(problem)}</p>` : ""}
-  <p class="hint">Whoever can see this collection sees all its files, whatever each file's own setting is.</p>` : "";
+  <p class="hint">Whoever can see this collection sees all its files, whatever each file's own setting is.${ownerVisibility === "public" ? "" :
+    " You're signed in, so you're never asked for a password or an invite: open the link in a private window to see what others see."}</p>` : "";
   const danger = owner ? `
   <div class="danger-zone">
     <div><b>Delete this collection</b><div class="hint">Its link stops working. The files stay in your library.</div></div>
@@ -568,7 +584,7 @@ export function collectionPage(c: { id: string; name: string }, items: Upload[],
   return page(c.name, `
 <div class="prose wide">
   ${title}
-  <p class="hint">${isPublic ? "" : "🔒 Not public · "}${items.length} file${items.length === 1 ? "" : "s"}</p>
+  <p class="hint">${isPublic || owner ? "" : "🔒 Not public · "}${items.length} file${items.length === 1 ? "" : "s"}</p>
   ${tools}
   ${items.length ? `<div class="grid">${tiles}</div>` : '<p class="hint">This collection is empty: its files were removed or have expired.</p>'}
   ${danger}
@@ -614,6 +630,7 @@ const icons: Record<string, string> = {
   play: '<circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z" fill="currentColor"/>',
   x: '<path d="M6 6l12 12M18 6 6 18"/>',
   pen: '<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="m13.5 6.5 4 4"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   more: '<circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3"/>',
@@ -832,7 +849,7 @@ export function termsPage(env: Env): string {
   <h2>Privacy</h2>
   <p>Glint Cloud stores the files you upload, their names, sizes and view counts, a hashed form of the network
   address that registered your Mac (to limit abuse), and for your library: the names of the devices you add (like
-  "MacBook Pro" or "iPhone · Safari"), when they were last used, and the public part of your passkeys. It has no
+  "MacBook Pro" or "Safari on iPhone"), when they were last used, and the public part of your passkeys. It has no
   email addresses or passwords and doesn't track viewers. Removing a device in Glint or in the library deletes it.</p>
   <p>The service is provided as is, without any warranty.</p>
 </div>`);
