@@ -1167,7 +1167,7 @@ extension AnnotateWindowController {
 
     private func endCrop(apply: Bool) {
         guard let state = crop else { return }
-        if apply, let flat = doc.flattened().flatMap({ CropState.straightened($0, degrees: state.straighten) }),
+        if apply, let flat = doc.flattened().flatMap({ CropState.straightened($0, degrees: state.straighten, fill: state.fillColor(for: doc.baseImage)) }),
            let result = state.render(flat, scale: doc.scale) {
             doc.replaceImage(result, name: "Crop")
             doc.cropRatio = (state.ratio, state.ratio == .customRatio ? state.typedRatio : nil)
@@ -1205,6 +1205,7 @@ extension AnnotateWindowController {
         guard let state = crop else { return }
         cropBackdrop?.fill = state.fillColor(for: doc.baseImage)
         cropOverlay?.fill = cropBackdrop?.fill
+        updateStraightenPreview()
     }
 
     @objc fileprivate func cropCustomFill() {
@@ -1239,7 +1240,7 @@ extension AnnotateWindowController {
         guard let state = crop, state.straighten != 0 else { canvas.previewImage = nil; return }
         if straightenSource == nil { straightenSource = doc.flattened() }
         guard let source = straightenSource else { return }
-        canvas.previewImage = CropState.straightened(source, degrees: state.straighten)
+        canvas.previewImage = CropState.straightened(source, degrees: state.straighten, fill: state.fillColor(for: doc.baseImage))
     }
 
     /// Trim to Content: the frame moves in to what's inside a plain border (white margins, an empty window background).
@@ -1286,6 +1287,7 @@ extension AnnotateWindowController {
         // The room itself draws nothing: the backdrop behind the scroll view shows the fill.
         cropBackdrop?.fill = state.fillColor(for: doc.baseImage)
         cropOverlay?.fill = cropBackdrop?.fill
+        updateStraightenPreview()
         var bg = BackgroundStyle(fill: .transparent)
         bg.expansion = BackgroundStyle.Insets(top: -room.minY, left: -room.minX, bottom: room.maxY - image.height, right: room.maxX - image.width)
         cropOverlay?.frame = room

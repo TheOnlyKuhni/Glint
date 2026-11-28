@@ -128,8 +128,9 @@ final class CropState {
     /// An exact size (Exact Size in the ratio menu): the frame is that many pixels of the screenshot as it is now,
     /// nothing is scaled. Dragging the frame to another size keeps its shape (as a custom ratio) and lets this go.
     var platform: PlatformSize?
-    /// Straighten, in degrees (positive turns clockwise). The screenshot turns around its middle and grows just
-    /// enough to cover its own frame again, so no empty corners show.
+    /// Straighten, in degrees (positive turns clockwise). The screenshot turns around its middle and shrinks just
+    /// enough to fit inside its own frame again (the image keeps its size, no corner is cut off); the corners around
+    /// it get the Fill.
     var straighten: Double = 0
     static let straightenRange = -45.0...45.0
     /// The frame or a handle is being dragged (the grid's "While dragging"); set by the overlay only while the
@@ -328,13 +329,18 @@ final class CropState {
         return max((w * cos(a) + h * sin(a)) / w, (w * sin(a) + h * cos(a)) / h)
     }
 
-    /// The image turned by `degrees` (clockwise on screen) around its middle, grown to cover its rectangle: same size.
-    static func straightened(_ image: CGImage, degrees: Double) -> CGImage? {
+    /// The image turned by `degrees` (clockwise on screen) around its middle and shrunk to fit inside its rectangle:
+    /// same size, the uncovered corners filled with `fill` (nil = transparent).
+    static func straightened(_ image: CGImage, degrees: Double, fill: CGColor?) -> CGImage? {
         guard degrees != 0 else { return image }
         let w = CGFloat(image.width), h = CGFloat(image.height)
         guard let ctx = ImageProcessing.context(width: image.width, height: image.height, colorSpace: image.colorSpace) else { return nil }
         ctx.interpolationQuality = .high
-        let s = straightenScale(degrees, size: CGSize(width: w, height: h))
+        if let fill {
+            ctx.setFillColor(fill)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        }
+        let s = 1 / straightenScale(degrees, size: CGSize(width: w, height: h))
         ctx.translateBy(x: w / 2, y: h / 2)
         ctx.rotate(by: -degrees * .pi / 180)
         ctx.scaleBy(x: s, y: s)
