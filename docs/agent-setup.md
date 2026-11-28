@@ -98,8 +98,8 @@ Glint asks for the other permissions only when a feature needs them, so there's 
 
 ### 6. Turn off Apple's screenshot shortcuts
 
-Glint uses the same shortcuts as macOS: ⇧⌘3 (full screen), ⇧⌘4 (area), ⇧⌘5 (All-In-One) and ⌃⇧⌘4 (area to the
-clipboard). While Apple's are on, macOS takes these keys and Glint's don't work.
+Glint uses the same shortcuts as macOS: ⇧⌘3 (full screen), ⇧⌘4 (area) and ⇧⌘5 (All-In-One). While Apple's are on,
+macOS takes these keys and Glint's don't work.
 
 Check which ones are on (no entry or `enabled = 1` means on):
 

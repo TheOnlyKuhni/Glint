@@ -63,13 +63,14 @@ enum AppAction: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The standard macOS screenshot shortcuts (the system ones must be turned off in System Settings).
+    /// The standard macOS screenshot shortcuts (the system ones must be turned off in System Settings), and ⌃⌥⌘H for
+    /// the Capture History.
     var defaultShortcut: KeyCombo? {
         switch self {
         case .captureFullscreen: KeyCombo(key: .three, modifiers: [.shift, .command])
         case .captureArea: KeyCombo(key: .four, modifiers: [.shift, .command])
         case .allInOne: KeyCombo(key: .five, modifiers: [.shift, .command])
-        case .captureAreaCopy: KeyCombo(key: .four, modifiers: [.control, .shift, .command])
+        case .openHistory: KeyCombo(key: .h, modifiers: [.control, .option, .command])
         default: nil
         }
     }

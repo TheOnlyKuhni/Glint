@@ -9,6 +9,7 @@ struct KeyCombo: Equatable, Hashable {
         static let three = Key(code: UInt32(kVK_ANSI_3))
         static let four = Key(code: UInt32(kVK_ANSI_4))
         static let five = Key(code: UInt32(kVK_ANSI_5))
+        static let h = Key(code: UInt32(kVK_ANSI_H))
     }
 
     let key: Key

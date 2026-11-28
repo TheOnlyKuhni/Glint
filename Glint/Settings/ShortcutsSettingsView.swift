@@ -56,7 +56,7 @@ struct ShortcutsSettingsView: View {
         }
     }
 
-    /// macOS's own screenshot shortcuts are still on: they win over Glint's ⇧⌘3, ⇧⌘4, ⇧⌘5 and ⌃⇧⌘4.
+    /// macOS's own screenshot shortcuts are still on: they win over Glint's ⇧⌘3, ⇧⌘4 and ⇧⌘5.
     private var systemShortcutsSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 8) {

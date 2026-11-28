@@ -348,7 +348,7 @@ Default shortcuts match macOS's own screenshot shortcuts:
 | ⇧⌘3 | Capture full screen |
 | ⇧⌘4 | Capture area (press Space to pick a window) |
 | ⇧⌘5 | All-In-One |
-| ⌃⇧⌘4 | Capture area and copy to the clipboard |
+| ⌃⌥⌘H | Capture History |
 
 ### Turn off Apple's screenshot shortcuts
 
