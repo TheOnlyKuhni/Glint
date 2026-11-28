@@ -60,6 +60,19 @@ final class CaptureHistory {
 
     var isVisible: Bool { window != nil }
 
+    /// A window opened from the history (Who Can See, Add to Collection) shows above it and the history stays open;
+    /// the history takes the keyboard back when that window closes.
+    func hold(_ child: NSWindow?) {
+        guard let window, let child else { return }
+        child.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
+        child.collectionBehavior.insert(.fullScreenAuxiliary)
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: child, queue: .main) { [weak self] _ in
+            if let token { NotificationCenter.default.removeObserver(token) }
+            MainActor.assumeIsolated { self?.window?.makeKey() }
+        }
+    }
+
     /// The overlay sits above alerts and would take their clicks: it steps down while one is open.
     func runAlert(_ alert: NSAlert) -> NSApplication.ModalResponse {
         let level = window?.level
@@ -527,23 +540,27 @@ struct HistoryItem: View {
             .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isMarked)
             .overlay(alignment: .topTrailing) {
                 if let link = cloudLink {
-                    // Uploaded to Glint Cloud: a cloud on the accent color, top right (the marked check's look).
-                    // Clicking it opens Who Can See.
+                    // Uploaded to Glint Cloud: the top right corner turns the accent color with a cloud in it.
+                    // Clicking it opens Who Can See (above the history, which stays open).
                     Button {
-                        CaptureHistory.shared.close()
-                        CloudAccessWindow.show(.upload(link.id), name: link.name ?? entry.fileURL.lastPathComponent)
+                        CaptureHistory.shared.hold(CloudAccessWindow.show(.upload(link.id), name: link.name ?? entry.fileURL.lastPathComponent))
                     } label: {
-                        Image(systemName: "cloud.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(accent))
-                            .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-                            .shadow(color: .black.opacity(0.35), radius: 2.5, y: 1)
-                            .contentShape(Circle())
+                        CornerTriangle()
+                            .fill(accent)
+                            .frame(width: 40, height: 40)
+                            .overlay(alignment: .topTrailing) {
+                                Image(systemName: "cloud.fill")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .shadow(color: .black.opacity(0.25), radius: 1, y: 0.5)
+                                    .padding(.top, 6)
+                                    .padding(.trailing, 5.5)
+                            }
+                            .contentShape(CornerTriangle())
                     }
                     .buttonStyle(HoverButtonStyle())
-                    .padding(7)
+                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 0, bottomLeadingRadius: 0, bottomTrailingRadius: 0,
+                                                      topTrailingRadius: 10, style: .continuous))
                     .help("Uploaded to Glint Cloud. Click to choose who can see it.")
                 }
             }
@@ -595,13 +612,10 @@ struct HistoryItem: View {
                 Button("Copy Link") { CloudShare.shared.copy(link) }
                 Button("Open Link") { CloudShare.openOwned(.upload(link.id), fallback: link.url) }
                 Button(collectableIDs.count > 1 ? "Add \(collectableIDs.count) Uploads to a Collection..." : "Add to Collection...") {
-                    let ids = collectableIDs
-                    CaptureHistory.shared.close()
-                    CollectionPickerWindow.show(uploadIDs: ids)
+                    CaptureHistory.shared.hold(CollectionPickerWindow.show(uploadIDs: collectableIDs))
                 }
                 Button("Who Can See...") {
-                    CaptureHistory.shared.close()
-                    CloudAccessWindow.show(.upload(link.id), name: link.name ?? entry.fileURL.lastPathComponent)
+                    CaptureHistory.shared.hold(CloudAccessWindow.show(.upload(link.id), name: link.name ?? entry.fileURL.lastPathComponent))
                 }
                 Button("Delete Upload...") { CloudShare.shared.deleteUpload(of: entry.fileURL) }
             } else {
@@ -717,4 +731,16 @@ struct VisualEffect: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+/// The top right corner of a thumbnail, cut along the diagonal (the uploaded-to-Glint-Cloud mark).
+private struct CornerTriangle: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { p in
+            p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            p.closeSubpath()
+        }
+    }
 }

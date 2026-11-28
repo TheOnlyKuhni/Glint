@@ -5,7 +5,7 @@ import SwiftUI
 enum CollectionPickerWindow {
     private static var window: NSWindow?
 
-    static func show(uploadIDs: [String]) {
+    @discardableResult static func show(uploadIDs: [String]) -> NSWindow {
         window?.close()
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 400, height: 380), styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
@@ -16,6 +16,7 @@ enum CollectionPickerWindow {
         self.window = window
         NSApp.bringToFront()
         window.makeKeyAndOrderFront(nil)
+        return window
     }
 }
 

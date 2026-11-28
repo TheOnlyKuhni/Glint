@@ -5,11 +5,11 @@ import SwiftUI
 enum CloudAccessWindow {
     private static var windows: [GlintCloud.CloudItem: NSWindow] = [:]
 
-    static func show(_ item: GlintCloud.CloudItem, name: String) {
+    @discardableResult static func show(_ item: GlintCloud.CloudItem, name: String) -> NSWindow {
         if let window = windows[item] {
             window.makeKeyAndOrderFront(nil)
             NSApp.bringToFront()
-            return
+            return window
         }
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 440, height: 360), styleMask: [.titled, .closable],
                               backing: .buffered, defer: false)
@@ -26,6 +26,7 @@ enum CloudAccessWindow {
         }
         NSApp.bringToFront()
         window.makeKeyAndOrderFront(nil)
+        return window
     }
 }
 
