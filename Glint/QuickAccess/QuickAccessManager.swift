@@ -134,6 +134,11 @@ final class QuickAccessManager {
 
     #if DEBUG
     func debugShowHover() { entries.forEach { $0.hover.isHovering = true } }
+    /// The newest card: opened in the editor (`edit`), or swiped away (`dismiss`).
+    func debugCard(_ action: String) {
+        guard let entry = entries.last else { return }
+        if action == "edit" { annotate(entry) } else { dismiss(entry) }
+    }
     #endif
 
     /// The capture's file is going away.
@@ -541,28 +546,55 @@ final class QuickAccessManager {
         }
     }
 
-    /// A card that's open in an editor: swiping it away closes the editor as its close button would (unsaved changes
-    /// are asked about first), then the card. Cancel keeps both; the card slides back.
+    /// A card that's open in an editor: swiping it away closes the editor as its close button would. The card slides
+    /// on to the screen's edge and waits there, half see-through, while the editor asks about unsaved changes; saving
+    /// or discarding lets it go, Cancel slides it back into the stack (and keeps the editor).
     private func dismissEditing(_ entry: Entry) {
         let window = entry.item.isRecording ? VideoEditorWindowController.window(editing: entry.item.fileURL) : entry.editor?.window
         guard let window, window.isVisible else { close(entry); return }
         entry.closesWithEditor = true
-        entry.panel.alphaValue = 1
-        layout(appearing: nil)
-        NSApp.bringToFront()
-        window.makeKeyAndOrderFront(nil)
-        window.performClose(nil)
-        guard entries.contains(where: { $0 === entry }), window.isVisible else { return }
-        if window.attachedSheet != nil {
-            // The video editor asks in a sheet: Cancel there keeps the editor (and the card).
-            var token: NSObjectProtocol?
-            token = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { _ in
-                if let token { NotificationCenter.default.removeObserver(token) }
-                DispatchQueue.main.async { if window.isVisible { entry.closesWithEditor = false } }
+        park(entry) { [weak self] in
+            guard let self else { return }
+            NSApp.bringToFront()
+            window.makeKeyAndOrderFront(nil)
+            window.performClose(nil)
+            guard self.entries.contains(where: { $0 === entry }), window.isVisible else { return }
+            if window.attachedSheet != nil {
+                // The video editor asks in a sheet: Cancel there keeps the editor (and the card).
+                var token: NSObjectProtocol?
+                token = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { _ in
+                    if let token { NotificationCenter.default.removeObserver(token) }
+                    DispatchQueue.main.async { if window.isVisible { self.unpark(entry) } }
+                }
+            } else {
+                self.unpark(entry)  // the close was cancelled
             }
-        } else {
-            entry.closesWithEditor = false  // the close was cancelled
         }
+    }
+
+    /// Slides a card to the screen's edge (where a swipe sends it) and dims it: it's on its way out, waiting for an
+    /// answer.
+    private func park(_ entry: Entry, then: @escaping () -> Void) {
+        let panel = entry.panel
+        guard let screen = panel.screen ?? NSScreen.main else { then(); return }
+        var target = panel.frame
+        target.origin.x = Defaults[Prefs.quickAccessPosition] == .left ? screen.frame.minX : screen.frame.maxX - target.width
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.2
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(target, display: true)
+            panel.animator().alphaValue = 0.55
+        }, completionHandler: { DispatchQueue.main.async(execute: then) })
+    }
+
+    /// Cancelled: the card comes back into the stack.
+    private func unpark(_ entry: Entry) {
+        entry.closesWithEditor = false
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.2
+            entry.panel.animator().alphaValue = 1
+        }
+        layout(appearing: nil)
     }
 
     /// The close button: recordings ask first ("You may lose the file if it hasn't been saved.").
