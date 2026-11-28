@@ -101,6 +101,7 @@ final class CloudShare {
                 let link = CloudLink(id: result.id, url: result.url, fileURL: result.fileURL, uploaded: Date(), expires: result.expiresAt,
                                      name: file.lastPathComponent)
                 HistoryStore.shared.setCloudLink(link, for: file)
+                Task { await CloudText.send(file, id: result.id) }
                 changedLinks[file] = link
                 states[file] = .done
                 copyAndAnnounce(link)
@@ -247,5 +248,32 @@ final class SharePicker: NSObject, NSSharingServicePickerDelegate {
               let icon = NSImage(systemSymbolName: "cloud.fill", accessibilityDescription: "Glint Cloud") else { return proposed }
         let cloud = NSSharingService(title: "Glint Cloud", image: icon, alternateImage: nil) { CloudShare.shared.share(file) }
         return [cloud] + proposed
+    }
+}
+
+/// The text Glint found in an uploaded screenshot goes to Glint Cloud too, so the library finds uploads by it.
+enum CloudText {
+    private static let sentKey = "cloud.textSent"
+
+    /// Sends a capture's text for its upload (read now if the history hasn't yet); videos and GIFs have none.
+    static func send(_ file: URL, id: String) async {
+        guard ["png", "jpg", "jpeg", "heic", "tiff"].contains(file.pathExtension.lowercased()) else { return }
+        var text = HistoryStore.shared.text(for: file)
+        if text == nil, let source = CGImageSourceCreateWithURL(file as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
+            text = TextRecognizer.text(from: await TextRecognizer.recognize(image, scale: 1), keepLineBreaks: true)
+            if let text { HistoryStore.shared.setText(text, for: file) }
+        }
+        guard let text else { return }
+        // Nothing to find in it: counts as sent.
+        if !text.isEmpty { guard (try? await GlintCloud.setText(id: id, text: text)) != nil else { return } }
+        var sent = Set(UserDefaults.standard.stringArray(forKey: sentKey) ?? [])
+        sent.insert(id)
+        UserDefaults.standard.set(Array(sent), forKey: sentKey)
+    }
+
+    /// Sends the text of uploads (by id, with their file in the history) that went up before it was sent along.
+    static func catchUp(_ files: [String: URL]) async {
+        let sent = Set(UserDefaults.standard.stringArray(forKey: sentKey) ?? [])
+        for (id, file) in files where !sent.contains(id) { await send(file, id: id) }
     }
 }

@@ -18,6 +18,7 @@ import {
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { forgetAccess, setAccess } from "./access";
 import { collectionLibraryRoutes, forgetItem, listCollections } from "./collections";
+import { forgetText } from "./search";
 import type { Env, Install } from "./index";
 import { libraryPage, loginPage, pairPage, settingsPage } from "./pages";
 import { decodeURIComponentSafe, html, json, now, randomString, redirect, sha256 } from "./util";
@@ -373,6 +374,7 @@ async function deleteUpload(env: Env, accountID: string, id: string): Promise<vo
     env.DB.prepare("UPDATE installs SET used_bytes = MAX(0, used_bytes - ?) WHERE id = ?").bind(row.size, accountID),
     ...forgetAccess(env, id),
     forgetItem(env, id),
+    forgetText(env, id),
   ]);
 }
 

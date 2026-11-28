@@ -152,3 +152,9 @@ CREATE TABLE IF NOT EXISTS collection_items (
   PRIMARY KEY (collection_id, upload_id)
 );
 CREATE INDEX IF NOT EXISTS collection_items_upload ON collection_items (upload_id);
+
+-- The text Glint found in an uploaded screenshot, for searching the library (`GET /v1/uploads?q=`).
+CREATE TABLE IF NOT EXISTS upload_text (
+  upload_id TEXT PRIMARY KEY,
+  text      TEXT NOT NULL
+);

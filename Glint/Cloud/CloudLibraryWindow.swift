@@ -48,6 +48,8 @@ final class CloudLibraryModel {
     var localFiles: [String: URL] = [:]
     var selection: Set<String> = []
     var search = ""
+    /// The uploads the server found for `search` by their text (nil until it answered).
+    var textMatches: Set<String>?
     var loading = false
     var problem: String?
 
@@ -64,7 +66,22 @@ final class CloudLibraryModel {
             list = collectionItems.compactMap { byID[$0] }
         }
         let query = search.trimmingCharacters(in: .whitespaces)
-        return query.isEmpty ? list : list.filter { $0.name.localizedCaseInsensitiveContains(query) }
+        guard !query.isEmpty else { return list }
+        let words = query.split(whereSeparator: \.isWhitespace)
+        return list.filter { upload in
+            textMatches?.contains(upload.id) == true || words.allSatisfy { upload.name.localizedCaseInsensitiveContains($0) }
+        }
+    }
+
+    /// Asks the server which uploads have the search's words in their text (a moment after typing stops).
+    func searchText() async {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { textMatches = nil; return }
+        try? await Task.sleep(for: .milliseconds(300))
+        // nil: no answer, or a service that can't search yet (the names still match).
+        guard !Task.isCancelled, let found = try? await GlintCloud.uploads(matching: query),
+              query == search.trimmingCharacters(in: .whitespaces) else { return }
+        textMatches = Set(found.map(\.id))
     }
 
     func load() async {
@@ -77,6 +94,9 @@ final class CloudLibraryModel {
             (self.usage, self.uploads, self.collections) = try await (usage, uploads, collections)
             localFiles = Dictionary(HistoryStore.shared.entries().compactMap { entry in entry.cloud.map { ($0.id, entry.fileURL) } },
                                     uniquingKeysWith: { first, _ in first })
+            // Uploads made before their text was sent along: it's sent now, so they can be found by it.
+            let live = Set(self.uploads.map(\.id)), files = localFiles
+            Task { await CloudText.catchUp(files.filter { live.contains($0.key) }) }
             selection = selection.intersection(self.uploads.map(\.id))
             if collection == nil, case .collection = section { section = .uploads }
             await loadCollectionItems()
@@ -120,6 +140,7 @@ struct CloudLibraryView: View {
             detail
         }
         .task { await model.load() }
+        .task(id: model.search) { await model.searchText() }
         .onChange(of: CloudShare.shared.accessVersion) { Task { await model.load() } }
         .onChange(of: model.section) {
             model.selection = []
@@ -287,7 +308,7 @@ struct CloudLibraryView: View {
             if model.loading { ProgressView().controlSize(.small) }
             HStack(spacing: 4) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search", text: $model.search).textFieldStyle(.plain)
+                TextField("Search names and text", text: $model.search).textFieldStyle(.plain)
             }
             .padding(.horizontal, 8)
             .frame(width: 200, height: 26)

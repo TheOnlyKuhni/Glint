@@ -124,6 +124,22 @@ enum GlintCloud {
         return try decode(List.self, from: await send(path: "v1/uploads")).uploads
     }
 
+    /// The uploads whose name or text has every word of `query` (searched on the server, so uploads from this
+    /// account's other devices are found too).
+    /// nil when the service can't search yet.
+    static func uploads(matching query: String) async throws -> [RemoteUpload]? {
+        guard isRegistered else { return [] }
+        struct List: Decodable { let uploads: [RemoteUpload]; let searched: Bool? }
+        let list = try decode(List.self, from: await send(path: "v1/uploads", query: [URLQueryItem(name: "q", value: query)]))
+        return list.searched == true ? list.uploads : nil
+    }
+
+    /// Stores the text found in an upload, for searching.
+    static func setText(id: String, text: String) async throws {
+        let body = try JSONEncoder().encode(["text": text])
+        _ = try await send(path: "v1/uploads/\(id)/text", method: "PUT", headers: ["Content-Type": "application/json"], body: body)
+    }
+
     /// Asks the owner for more storage for this Mac ("Request More Space"). Once a day.
     static func requestSpace(message: String) async throws {
         let body = try JSONEncoder().encode(["message": message])
@@ -349,12 +365,12 @@ enum GlintCloud {
 
     /// Sends an authorized request (registering first when needed) and returns the body of a successful answer.
     /// A token the service doesn't know (its database was reset) is replaced once.
-    private static func send(path: String, method: String = "GET", headers: [String: String] = [:], body: Data? = nil,
+    private static func send(path: String, method: String = "GET", query: [URLQueryItem] = [], headers: [String: String] = [:], body: Data? = nil,
                              file: URL? = nil, progress: (@MainActor (Double) -> Void)? = nil, retry: Bool = true) async throws -> Data {
         guard let server = serverURL else { throw Failure(code: "unavailable", message: "Glint Cloud isn't available in this version of Glint.") }
         let token: String
         if let saved = Keychain.token(for: server) { token = saved } else { token = try await register(at: server) }
-        var request = URLRequest(url: server.appending(path: path))
+        var request = URLRequest(url: query.isEmpty ? server.appending(path: path) : server.appending(path: path).appending(queryItems: query))
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("Glint/\(Bundle.main.shortVersion)", forHTTPHeaderField: "User-Agent")
@@ -373,7 +389,7 @@ enum GlintCloud {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 401, retry {
             Keychain.setToken(nil, for: server)
-            return try await send(path: path, method: method, headers: headers, body: body, file: file, progress: progress, retry: false)
+            return try await send(path: path, method: method, query: query, headers: headers, body: body, file: file, progress: progress, retry: false)
         }
         guard (200..<300).contains(status) else { throw failure(from: data, status: status) }
         return data

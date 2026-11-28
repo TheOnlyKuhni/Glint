@@ -9,6 +9,7 @@
 import { accessAPI, accessOf, canView, claimInvite, forgetAccess, locked, setAccess, unlock, uploadTarget } from "./access";
 import { collectionAPI, collectionRoutes, forgetItem } from "./collections";
 import { accountAPI, authenticateMac, webRoutes } from "./accounts";
+import { forgetText, searchFilter, setText } from "./search";
 import { appScript, homePage, messagePage, reportPage, reportReasons, sharePage, termsPage } from "./pages";
 import { clean, cleanName, decodeURIComponentSafe, html, int, json, megabytes, now, randomString, sha256 } from "./util";
 
@@ -106,7 +107,9 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (method === "POST" && path === "/v1/uploads") return upload(request, install, env, url.origin);
     if (method === "DELETE" && path === "/v1/uploads") return deleteAll(install, env);
     if (method === "POST" && path === "/v1/space-request") return requestSpace(request, install, env);
-    if (method === "GET" && path === "/v1/uploads") return listUploads(install, env, url.origin);
+    if (method === "GET" && path === "/v1/uploads") return listUploads(install, env, url.origin, url.searchParams.get("q"));
+    const text = path.match(/^\/v1\/uploads\/([A-Za-z0-9]{10})\/text$/);
+    if (method === "PUT" && text) return setText(request, install, env, text[1]);
     const match = path.match(/^\/v1\/uploads\/([A-Za-z0-9]{10})$/);
     if (method === "DELETE" && match) return deleteOne(match[1], install, env);
     return json({ error: "not_found", message: "Unknown request." }, 404);
@@ -338,13 +341,17 @@ async function notify(env: Env, title: string, text: string, extra: { priority?:
 }
 
 /** This Mac's uploads, newest first (Settings › Cloud › Uploads). */
-async function listUploads(install: Install, env: Env, origin: string): Promise<Response> {
+async function listUploads(install: Install, env: Env, origin: string, query: string | null): Promise<Response> {
+  // `q`: only uploads whose name or text has every word.
+  const search = searchFilter(query);
   const { results } = await env.DB.prepare(
     `SELECT u.id, u.name, u.size, u.created_at, u.expires_at, u.views, COALESCE(a.visibility, 'public') AS visibility
-     FROM uploads u LEFT JOIN upload_access a ON a.upload_id = u.id
-     WHERE u.install_id = ? AND u.blocked = 0 ORDER BY u.created_at DESC LIMIT 500`,
-  ).bind(install.id).all<Pick<Upload, "id" | "name" | "size" | "created_at" | "expires_at" | "views"> & { visibility: string }>();
+     FROM uploads u LEFT JOIN upload_access a ON a.upload_id = u.id LEFT JOIN upload_text t ON t.upload_id = u.id
+     WHERE u.install_id = ? AND u.blocked = 0${search.sql} ORDER BY u.created_at DESC LIMIT 500`,
+  ).bind(install.id, ...search.binds).all<Pick<Upload, "id" | "name" | "size" | "created_at" | "expires_at" | "views"> & { visibility: string }>();
   return json({
+    // Tells Glint the list was searched (an older Worker ignored `q` and listed everything).
+    ...(query ? { searched: true } : {}),
     uploads: results.map((r) => ({
       id: r.id,
       name: r.name,
@@ -509,6 +516,7 @@ async function remove(env: Env, rows: Pick<Upload, "id" | "install_id" | "size">
     env.DB.prepare("UPDATE installs SET used_bytes = MAX(0, used_bytes - ?) WHERE id = ?").bind(r.size, r.install_id),
     ...forgetAccess(env, r.id),
     forgetItem(env, r.id),
+    forgetText(env, r.id),
   ]));
 }
 

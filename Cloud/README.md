@@ -20,7 +20,8 @@ details in D1 and serves them as share pages. It runs on Cloudflare's free plan.
 | `POST /v1/uploads` | Upload; headers `X-Glint-Filename` (percent-encoded) and `X-Glint-Scale` (2 = Retina) |
 | `GET /v1/uploads/<id>/file` | The file for its owner (Glint's library window), whatever its access |
 | `DELETE /v1/uploads/<id>` | Delete one upload |
-| `GET /v1/uploads` | This install's uploads (Settings › Cloud › Uploads) |
+| `GET /v1/uploads` | This install's uploads (Settings › Cloud › Uploads); `?q=` only those whose name or text has every word |
+| `PUT /v1/uploads/<id>/text` | The text Glint found in the upload (`text`), for searching |
 | `DELETE /v1/uploads` | Delete all of this install's uploads |
 | `POST /v1/space-request` | "Request More Space": recorded and pinged to the owner |
 | `GET /<id>` | Share page (preview tags for Slack, iMessage…) |
