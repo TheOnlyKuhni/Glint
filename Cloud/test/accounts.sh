@@ -23,6 +23,9 @@ code=$(field code)
 check "pair page" "$(status "$BASE/pair/$code")" 200
 check "library needs sign-in" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$BASE/library")" "303 $BASE/login"
 check "pairing signs the browser in" "$(status -c "$jar" -X POST -d "code=$code" "$BASE/pair"; grep -c . "$jar" >/dev/null && echo signed)" "303signed"
+check "settings open on Devices" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "$jar" "$BASE/library/settings")" "303 $BASE/library/settings/devices"
+check "devices settings list this Mac" "$(status -b "$jar" "$BASE/library/settings/devices"; grep -o 'Mac A' "$tmp/body" | head -1)" "200Mac A"
+check "passkey settings" "$(status -b "$jar" "$BASE/library/settings/passkeys"; grep -o 'Add a Passkey' "$tmp/body" | head -1)" "200Add a Passkey"
 check "library shows the upload" "$(status -b "$jar" "$BASE/library"; grep -o 'a.png' "$tmp/body" | head -1)" "200a.png"
 check "code works only once" "$(status -X POST -d "code=$code" "$BASE/pair")" 400
 check "cross-site posts are refused" "$(status -b "$jar" -H 'Origin: https://evil.example' -X POST "$BASE/logout")" 403
