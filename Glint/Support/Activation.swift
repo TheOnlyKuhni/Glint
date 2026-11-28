@@ -93,7 +93,7 @@ enum DockPresence {
     }
 
     private static func apply() {
-        let wanted = Defaults[Prefs.showDockIconWithWindows] && NSApp.windows.contains(where: counts)
+        let wanted = Defaults[Prefs.showDockIconWithWindows] && NSApp.windows.contains { counts($0) }
         let policy: NSApplication.ActivationPolicy = wanted ? .regular : .accessory
         guard NSApp.activationPolicy() != policy else { return }
         NSApp.setActivationPolicy(policy)

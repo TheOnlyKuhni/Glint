@@ -69,9 +69,9 @@ final class CaptureHistory {
         guard let window, let child else { return }
         child.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
         child.collectionBehavior.insert(.fullScreenAuxiliary)
-        var token: NSObjectProtocol?
-        token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: child, queue: .main) { [weak self] _ in
-            if let token { NotificationCenter.default.removeObserver(token) }
+        let observer = OneShotObserver()
+        observer.token = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: child, queue: .main) { [weak self] _ in
+            observer.remove()
             MainActor.assumeIsolated { self?.window?.makeKey() }
         }
     }
@@ -776,5 +776,14 @@ private struct CornerTriangle: Shape {
             p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
             p.closeSubpath()
         }
+    }
+}
+
+/// Holds a NotificationCenter observer so its own block can remove it (a captured `var token` warns).
+final class OneShotObserver: @unchecked Sendable {
+    var token: NSObjectProtocol?
+    func remove() {
+        if let token { NotificationCenter.default.removeObserver(token) }
+        token = nil
     }
 }
