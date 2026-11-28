@@ -120,7 +120,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
 
     private func observeDocument() {
         withObservationTracking {
-            _ = doc.annotations; _ = doc.selectedID; _ = doc.editingTextID; _ = doc.tool; _ = doc.background; _ = doc.counter; _ = doc.imageSize; _ = doc.expansion; _ = doc.baseImage; _ = doc.expandsCanvas; _ = doc.textLines
+            _ = doc.annotations; _ = doc.selectedID; _ = doc.editingTextID; _ = doc.tool; _ = doc.background; _ = doc.counter; _ = doc.imageSize; _ = doc.expansion; _ = doc.baseImage; _ = doc.expandsCanvas; _ = doc.textLines; _ = doc.filter
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -129,6 +129,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
                 self.updateScreenshotLayer()
+                self.applyFilter()
                 CATransaction.commit()
                 if self.frame.size != layout.canvasSize || self.bounds.origin != CGPoint(x: -layout.imageOrigin.x, y: -layout.imageOrigin.y) {
                     // Resize and refit in one transaction so no frame shows the old zoom with the new size.
@@ -149,11 +150,16 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
 
     // MARK: Drawing
 
-    // The canvas is three layers: this view draws the backdrop (cheap fills), `screenshotView` shows the screenshot
-    // as a GPU texture (moving/zooming it never re-rasterizes it), and `overlay` draws redactions, annotations and
-    // the selection. Background sliders therefore only move layers, which keeps them smooth.
+    // The canvas is four layers: `backdropView` draws the backdrop (cheap fills), `screenshotView` shows the
+    // screenshot as a GPU texture (moving/zooming it never re-rasterizes it), `overlay` draws redactions and
+    // annotations, and `selectionView` the selection. Background sliders therefore only move layers, which keeps them
+    // smooth.
     private lazy var screenshotView = ScreenshotLayerView(image: doc.baseImage)
-    private lazy var overlay = CanvasOverlayView(canvas: self)
+    private lazy var overlay = CanvasOverlayView(canvas: self) { $0.drawOverlay(in: $1) }
+    /// The backdrop in a view of its own and the selection above everything, so a filter on "Everything" can cover
+    /// the backdrop, screenshot and annotations but not the selection handles.
+    private lazy var backdropView = CanvasOverlayView(canvas: self) { $0.drawBackdrop(in: $1) }
+    private lazy var selectionView = CanvasOverlayView(canvas: self) { $0.drawSelectionLayer(in: $1) }
 
     /// Shown instead of the screenshot and its annotations (Crop's Straighten: the turned, flattened screenshot).
     var previewImage: CGImage? {
@@ -163,12 +169,18 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             CATransaction.setDisableActions(true)
             screenshotView.image = previewImage ?? doc.baseImage
             overlay.isHidden = previewImage != nil
+            selectionView.isHidden = previewImage != nil
             CATransaction.commit()
         }
     }
 
     override var needsDisplay: Bool {
-        didSet { if needsDisplay { overlay.needsDisplay = true } }
+        didSet {
+            guard needsDisplay else { return }
+            overlay.needsDisplay = true
+            backdropView.needsDisplay = true
+            selectionView.needsDisplay = true
+        }
     }
 
     private func makeRenderer() -> AnnotationRenderer {
@@ -183,15 +195,26 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         return renderer
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    func drawBackdrop(in ctx: CGContext) {
         makeRenderer().draw(doc.annotations, in: ctx, editingTextID: doc.editingTextID, parts: .backdrop)
     }
 
     func drawOverlay(in ctx: CGContext) {
         makeRenderer().draw(doc.annotations, in: ctx, editingTextID: doc.editingTextID, parts: .overlay)
+    }
+
+    func drawSelectionLayer(in ctx: CGContext) {
         if let selected = doc.selected, doc.editingTextID == nil { drawSelection(for: selected, ctx: ctx) }
         if let guide = axisGuide { drawAxisGuide(through: guide.origin, horizontal: guide.horizontal, ctx: ctx) }
+    }
+
+    /// The Filters tool's look, live: Core Image filters on the layers it covers (the export applies the same chain).
+    private func applyFilter() {
+        let filter = doc.filter, on = !filter.isIdentity
+        let everything = filter.scope == .everything
+        screenshotView.contentFilters = on ? filter.ciFilters() : []
+        backdropView.contentFilters = on && everything ? filter.ciFilters() : []
+        overlay.contentFilters = on && everything ? filter.ciFilters() : []
     }
 
     /// ⇧-moving: a line along the locked axis through the object's starting center, with a mark at that center.
@@ -221,6 +244,10 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         if screenshotView.superview == nil {
             addSubview(screenshotView, positioned: .below, relativeTo: nil)
             addSubview(overlay, positioned: .above, relativeTo: screenshotView)
+            addSubview(backdropView, positioned: .below, relativeTo: screenshotView)
+            addSubview(selectionView, positioned: .above, relativeTo: overlay)
+            for view in [screenshotView, overlay, backdropView] as [NSView] { view.layerUsesCoreImageFilters = true }
+            applyFilter()
         }
         screenshotView.image = previewImage ?? doc.baseImage
         screenshotView.frame = CGRect(origin: .zero, size: doc.imageSize)
@@ -236,6 +263,11 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         // Grow canvas off: whatever reaches past the canvas is cut off, here as in the export.
         overlay.clipsToBounds = !doc.expandsCanvas
         overlay.bounds = bounds
+        for view in [backdropView, selectionView] {
+            view.frame = bounds
+            view.clipsToBounds = !doc.expandsCanvas
+            view.bounds = bounds
+        }
     }
 
     private func drawSelection(for a: Annotation, ctx: CGContext) {
@@ -767,7 +799,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     private var alignTarget: CGPoint?
     /// ⇧-moving: the object's center when the drag started and the axis it's locked to (drawn as a guide).
     private var axisGuide: (origin: CGPoint, horizontal: Bool)? {
-        didSet { if oldValue == nil && axisGuide == nil { return }; overlay.needsDisplay = true }
+        didSet { if oldValue == nil && axisGuide == nil { return }; selectionView.needsDisplay = true }
     }
     /// The counter or emoji being placed, and the text just placed (selected afterwards only with the setting on).
     private var placedID: UUID?
@@ -1096,11 +1128,13 @@ final class ScreenshotLayerView: NSView {
     }
 }
 
-/// Transparent view above the screenshot that draws redactions, annotations and the selection.
+/// A transparent layer of the canvas (backdrop, annotations or selection) that the canvas draws into.
 final class CanvasOverlayView: NSView {
     private unowned let canvas: AnnotationCanvasView
-    init(canvas: AnnotationCanvasView) {
+    private let drawing: (AnnotationCanvasView, CGContext) -> Void
+    init(canvas: AnnotationCanvasView, drawing: @escaping (AnnotationCanvasView, CGContext) -> Void) {
         self.canvas = canvas
+        self.drawing = drawing
         super.init(frame: .zero)
         wantsLayer = true
     }
@@ -1109,6 +1143,6 @@ final class CanvasOverlayView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        canvas.drawOverlay(in: ctx)
+        drawing(canvas, ctx)
     }
 }

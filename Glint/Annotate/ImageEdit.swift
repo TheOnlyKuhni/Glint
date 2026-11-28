@@ -7,6 +7,8 @@ import CryptoKit
 struct ImageEdit: Codable {
     var annotations: [Annotation]
     var background: BackgroundStyle?
+    /// Filters (nil in saves from before them).
+    var filter: ImageFilter?
     var counter: CounterSettings
     var scale: CGFloat
     var isWindowCapture: Bool
@@ -33,7 +35,7 @@ struct ImageEdit: Codable {
     static func store(_ doc: AnnotationDocument, for url: URL) {
         let dir = folder(for: url)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let edit = ImageEdit(annotations: doc.annotations, background: doc.background, counter: doc.counter, scale: doc.scale,
+        let edit = ImageEdit(annotations: doc.annotations, background: doc.background, filter: doc.filter, counter: doc.counter, scale: doc.scale,
                              isWindowCapture: doc.isWindowCapture, fileSize: size(of: url), imageKeys: usedImageKeys(doc))
         for key in edit.imageKeys ?? [] {
             guard let image = doc.images[key], let data = ImageEncoder.data(for: image, format: .png, scale: 1) else { continue }

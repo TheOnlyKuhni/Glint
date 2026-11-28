@@ -7,6 +7,8 @@ struct VideoClip: Equatable, Identifiable, Codable {
     var id = UUID()
     var start: Double
     var end: Double
+    /// The Filters section's look for this segment (nil = none). Splitting a segment gives both parts its filter.
+    var filter: ImageFilter?
     nonisolated var duration: Double { end - start }
 }
 
@@ -128,6 +130,8 @@ struct VideoEdit: Equatable, Codable {
     var captions: [Caption] = []
     var captionStyle = CaptionStyle()
     var showCaptions = true
+    /// What the segments' filters cover: the video, or the whole frame with the background.
+    var filterScope: ImageFilter.Scope = .content
 }
 
 extension VideoEdit {
@@ -140,7 +144,7 @@ extension VideoEdit {
                   cursor: c.value(.cursor, or: d.cursor), keystrokes: c.value(.keystrokes, or: d.keystrokes), camera: c.value(.camera, or: d.camera),
                   cameraLayouts: c.value(.cameraLayouts, or: d.cameraLayouts), removedEvents: c.value(.removedEvents, or: d.removedEvents),
                   captions: c.value(.captions, or: d.captions), captionStyle: c.value(.captionStyle, or: d.captionStyle),
-                  showCaptions: c.value(.showCaptions, or: d.showCaptions))
+                  showCaptions: c.value(.showCaptions, or: d.showCaptions), filterScope: c.value(.filterScope, or: d.filterScope))
     }
 }
 
@@ -388,7 +392,8 @@ final class VideoProject: ObservableObject {
     func split(at t: Double) {
         guard let (i, source) = locate(t), source - clips[i].start > 0.1, clips[i].end - source > 0.1 else { return }
         let clip = clips[i]
-        clips.replaceSubrange(i...i, with: [VideoClip(start: clip.start, end: source), VideoClip(start: source, end: clip.end)])
+        clips.replaceSubrange(i...i, with: [VideoClip(start: clip.start, end: source, filter: clip.filter),
+                                              VideoClip(start: source, end: clip.end, filter: clip.filter)])
     }
 
     /// The scissors dragged over a stretch: cuts output time `a…b` out in one step (at least 0.1 s stays). Zooms and
@@ -399,10 +404,10 @@ final class VideoProject: ObservableObject {
         var kept: [VideoClip] = []
         for (clip, start) in zip(clips, clipStarts) {
             let end = start + clip.duration
-            if start < a { kept.append(VideoClip(id: clip.id, start: clip.start, end: clip.start + min(end, a) - start)) }
+            if start < a { kept.append(VideoClip(id: clip.id, start: clip.start, end: clip.start + min(end, a) - start, filter: clip.filter)) }
             if end > b {
-                let piece = VideoClip(start: clip.start + max(start, b) - start, end: clip.end)
-                kept.append(start < a ? piece : VideoClip(id: clip.id, start: piece.start, end: piece.end))
+                let piece = VideoClip(start: clip.start + max(start, b) - start, end: clip.end, filter: clip.filter)
+                kept.append(start < a ? piece : VideoClip(id: clip.id, start: piece.start, end: piece.end, filter: clip.filter))
             }
         }
         let length = b - a
@@ -436,7 +441,7 @@ final class VideoProject: ObservableObject {
         if t < 0.01, var first = clips.first { first.start = 0; clips[0] = first }
         else if abs(t - duration) < 0.01, var last = clips.last { last.end = sourceDuration; clips[clips.count - 1] = last }
         else if let i = starts.firstIndex(where: { abs($0 - t) < 0.01 }), i > 0 {
-            let merged = VideoClip(start: clips[i - 1].start, end: clips[i].end)
+            let merged = VideoClip(start: clips[i - 1].start, end: clips[i].end, filter: clips[i - 1].filter)
             clips.replaceSubrange((i - 1)...i, with: [merged])
         }
         clampToDuration()
@@ -525,7 +530,15 @@ final class VideoProject: ObservableObject {
                                    cornerRadius: background.corners * VideoBackground.maxCornerFraction * min(canvas.card.width, canvas.card.height),
                                    zooms: zooms, animation: zoomAnimation, motionBlur: Double(motionBlur) / 3, outputScale: outputScale,
                                    overlay: makeOverlay(), captions: includeCaptions ? makeCaptions() : nil,
-                                   autoBarsColor: autoBarsColorIfNeeded())
+                                   autoBarsColor: autoBarsColorIfNeeded(), filters: filterSpans, filterScope: edit.filterScope)
+    }
+
+    /// The segments' filters on the output timeline (only segments that have one).
+    private var filterSpans: [FilterSpan] {
+        zip(clips, clipStarts).compactMap { clip, start in
+            guard let filter = clip.filter, !filter.isIdentity else { return nil }
+            return FilterSpan(start: start, end: start + clip.duration, filter: filter)
+        }
     }
 
     /// The captions on the output timeline: each word at its output time; words in cut parts are left out.
@@ -717,6 +730,16 @@ struct VideoRenderSettings: @unchecked Sendable {
     var captions: CaptionRenderer?
     /// Split screen's "Auto color" bars: the color found most along the recording's edges (nil until known).
     var autoBarsColor: CGColor?
+    /// The segments' filters (output time) and what they cover.
+    var filters: [FilterSpan] = []
+    var filterScope: ImageFilter.Scope = .content
+}
+
+/// A segment's filter on the output timeline (seconds).
+nonisolated struct FilterSpan: Sendable {
+    var start: Double
+    var end: Double
+    var filter: ImageFilter
 }
 
 /// Draws one output frame: zoom into the video, then place it on the background (corners, shadow).
@@ -821,6 +844,9 @@ nonisolated final class VideoFrameRenderer: @unchecked Sendable {
         let base = self.base, mask = self.mask, backdropImage = self.backdropImage
         lock.unlock()
 
+        // Filters: the segment's look, on the video itself (here) or on the finished frame (at the end).
+        let filter = s.filters.last { time >= $0.start - 0.0001 && time < $0.end + 0.0001 }?.filter
+        let source = filter != nil && s.filterScope == .content ? filter!.apply(source) : source
         // Zoom: crop around the center and scale back up to the video's size.
         var video = source.transformed(by: CGAffineTransform(translationX: -source.extent.minX, y: -source.extent.minY))
         let w = s.sourceSize.width, h = s.sourceSize.height
@@ -885,6 +911,7 @@ nonisolated final class VideoFrameRenderer: @unchecked Sendable {
             output = amount >= 0.999 ? frame
                 : output.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: frame, kCIInputTimeKey: Double(amount)])
         }
+        if let filter, s.filterScope == .everything { output = filter.apply(output) }
         if s.outputScale < 0.999 { output = output.transformed(by: CGAffineTransform(scaleX: s.outputScale, y: s.outputScale)) }
         let size = CGSize(width: (s.canvasSize.width * s.outputScale / 2).rounded() * 2, height: (s.canvasSize.height * s.outputScale / 2).rounded() * 2)
         return output.cropped(to: CGRect(origin: .zero, size: size))

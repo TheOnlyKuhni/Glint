@@ -5,7 +5,7 @@ import SwiftUI
 
 /// What the editor shows and where playback is (separate from the edit itself).
 final class VideoEditorState: ObservableObject {
-    enum Section: CaseIterable { case cursor, keystrokes, audio, captions, camera, background, animation }
+    enum Section: CaseIterable { case cursor, keystrokes, audio, captions, camera, background, filters, animation }
     @Published var section: Section = .audio
     @Published var selectedZoom: UUID?
     /// The selected camera action (Studio Mode).

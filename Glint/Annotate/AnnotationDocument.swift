@@ -60,6 +60,36 @@ final class AnnotationDocument {
         background = value
         BackgroundStyle.lastUsed = value
     }
+    /// The Filters tool's color look (none by default).
+    var filter = ImageFilter() { didSet { isDirty = true } }
+
+    /// A filter change made in the Filters panel: undoable, a slider drag being one step (like the background).
+    func changeFilter(to value: ImageFilter) {
+        guard value != filter else { return }
+        if !filterUndoOpen {
+            filterUndoOpen = true
+            let before = filter
+            undoManager.registerUndo(withTarget: self) { $0.restoreFilter(before) }
+            undoManager.setActionName("Change Filter")
+        }
+        filterUndoClose?.cancel()
+        let close = DispatchWorkItem { [weak self] in self?.filterUndoOpen = false }
+        filterUndoClose = close
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: close)
+        filter = value
+    }
+
+    @ObservationIgnored private var filterUndoOpen = false
+    @ObservationIgnored private var filterUndoClose: DispatchWorkItem?
+
+    private func restoreFilter(_ value: ImageFilter) {
+        let current = filter
+        undoManager.registerUndo(withTarget: self) { $0.restoreFilter(current) }
+        undoManager.setActionName("Change Filter")
+        filterUndoOpen = false
+        filter = value
+    }
+
     var isBackgroundPanelOpen = false
     /// Window capture (raw window with its own shadow): only Padding is adjustable in the Background tool.
     var isWindowCapture = false
@@ -462,6 +492,7 @@ final class AnnotationDocument {
     func restore(_ edit: ImageEdit) {
         annotations = edit.annotations
         background = edit.background
+        filter = edit.filter ?? ImageFilter()
         counter = edit.counter
         isWindowCapture = edit.isWindowCapture
         markSaved()
@@ -571,14 +602,25 @@ final class AnnotationDocument {
 
     /// The screenshot with annotations (no background), at full resolution.
     func flattened() -> CGImage? {
-        AnnotationRenderer.export(base: baseImage, imageSize: imageSize, effects: effects, annotations: annotations, counter: counter,
-                                  images: images)
+        filtered { base in
+            AnnotationRenderer.export(base: base, imageSize: imageSize, effects: effects, annotations: annotations, counter: counter,
+                                      images: images)
+        }
     }
 
     // MARK: Output
 
     func renderedImage() -> CGImage? {
-        AnnotationRenderer.export(base: baseImage, imageSize: imageSize, effects: effects, annotations: annotations,
-                                  background: displayBackground, counter: counter, images: images)
+        filtered { base in
+            AnnotationRenderer.export(base: base, imageSize: imageSize, effects: effects, annotations: annotations,
+                                      background: displayBackground, counter: counter, images: images)
+        }
+    }
+
+    /// An export with the filter: on the screenshot before the annotations go on, or on the finished image.
+    private func filtered(_ render: (CGImage) -> CGImage?) -> CGImage? {
+        guard !filter.isIdentity else { return render(baseImage) }
+        if filter.scope == .content { return render(filter.apply(baseImage)) }
+        return render(baseImage).map { filter.apply($0) }
     }
 }

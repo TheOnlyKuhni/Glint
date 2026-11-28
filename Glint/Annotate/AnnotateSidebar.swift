@@ -6,12 +6,13 @@ private typealias W = VideoEditorWindowController
 /// What the screenshot editor's left side shows: the mode rail picks one, the sidebar holds its settings. The
 /// drawing tools stay in the toolbar in every mode except Crop and Resize (they rest meanwhile).
 enum AnnotateMode: CaseIterable {
-    case annotate, background, add, crop, resize
+    case annotate, background, filter, add, crop, resize
 
     var title: String {
         switch self {
         case .annotate: "Annotate"
         case .background: "Background"
+        case .filter: "Filters"
         case .add: "Add Image"
         case .crop: "Crop"
         case .resize: "Resize"
@@ -22,6 +23,7 @@ enum AnnotateMode: CaseIterable {
         switch self {
         case .annotate: "pencil.tip.crop.circle"
         case .background: "photo.artframe"
+        case .filter: "camera.filters"
         case .add: "photo.badge.plus"
         case .crop: "crop"
         case .resize: "arrow.up.left.and.arrow.down.right"
@@ -32,6 +34,7 @@ enum AnnotateMode: CaseIterable {
         switch self {
         case .annotate: "Annotate: color, size and style of the tool or the selected object"
         case .background: "Background (B): put the screenshot on a backdrop"
+        case .filter: "Filters: a color look for the screenshot or the whole image"
         case .add: "Add Image: a screenshot or an image file on top"
         case .crop: "Crop (K): keep part of the screenshot, trim its border, straighten it or add canvas around it"
         case .resize: "Resize: make the whole screenshot bigger or smaller"
@@ -157,6 +160,7 @@ struct AnnotateSidebar: View {
             switch model.mode {
             case .annotate: scrolling { AnnotateOptionsPanel(doc: doc, actions: actions) }
             case .background: BackgroundPanel(doc: doc)
+            case .filter: scrolling { FilterPanel(doc: doc) }
             case .add: scrolling { AddImagePanel(actions: actions) }
             case .crop:
                 if let state = crop() { CropPanel(state: state, doc: doc, imageFill: { $0.color(for: doc.baseImage) }, actions: actions) }
@@ -176,6 +180,22 @@ struct AnnotateSidebar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.never)
+    }
+}
+
+/// Filters: presets and adjustments for the screenshot, or for everything (background and annotations too).
+private struct FilterPanel: View {
+    let doc: AnnotationDocument
+    @State private var sample: CGImage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            PanelTitle(title: "Filters", subtitle: "Give the screenshot a color look, or the whole image with its background.")
+            FilterControls(filter: Binding(get: { doc.filter }, set: { doc.changeFilter(to: $0) }), sample: sample,
+                           scopeTitles: ["Screenshot", "Everything"],
+                           scopeHelps: ["Only the screenshot", "The screenshot, its background and the annotations"])
+        }
+        .task(id: ObjectIdentifier(doc.baseImage)) { sample = FilterControls.sample(of: doc.baseImage) }
     }
 }
 

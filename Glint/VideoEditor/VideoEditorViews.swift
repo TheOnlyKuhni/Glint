@@ -290,6 +290,7 @@ extension VideoEditorState.Section {
         case .captions: "Captions"
         case .camera: "Camera"
         case .background: "Background"
+        case .filters: "Filters"
         case .animation: "Animation"
         }
     }
@@ -302,6 +303,7 @@ extension VideoEditorState.Section {
         case .captions: Image(systemName: "captions.bubble.fill").font(.system(size: 15))
         case .camera: Image(systemName: "video.fill").font(.system(size: 14))
         case .background: Image(systemName: "photo.fill").font(.system(size: 15))
+        case .filters: Image(systemName: "camera.filters").font(.system(size: 15))
         case .animation: MotionGlyph().frame(width: 20, height: 14)
         }
     }
@@ -351,6 +353,7 @@ private struct VideoInspector: View {
                     case .audio: AudioInspector(project: project)
                     case .captions: CaptionsInspector(project: project, state: state, actions: actions)
                     case .background: VideoBackgroundInspector(project: project)
+                    case .filters: VideoFilterInspector(project: project, state: state)
                     case .animation: AnimationInspector(project: project)
                     }
                 }
@@ -521,6 +524,57 @@ struct StepSlider: View {
         }
         .frame(height: knob.height + 8)
         .opacity(enabled ? 1 : 0.5)
+    }
+}
+
+/// Filters: one look for the whole video by default. With several segments, selecting one on the timeline changes
+/// only that one; "Apply to All Segments" gives every segment its look again.
+private struct VideoFilterInspector: View {
+    @ObservedObject var project: VideoProject
+    @ObservedObject var state: VideoEditorState
+    @State private var sample: CGImage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            InspectorHeader("Filters")
+            if project.clips.count > 1 {
+                InfoBox {
+                    Text(segment == nil
+                         ? "Changes apply to every segment. Select a segment on the timeline to change only that one."
+                         : "Changes apply to the selected segment only.")
+                }
+                if let i = segment {
+                    Button("Apply to All Segments") {
+                        var next = project.edit
+                        for j in next.clips.indices { next.clips[j].filter = next.clips[i].filter }
+                        project.edit = next
+                    }
+                    .help("Give every segment this segment's filter")
+                }
+            }
+            FilterControls(filter: binding, sample: sample, scopeTitles: ["Video", "Whole Frame"],
+                           scopeHelps: ["Only the video", "The video with its background"])
+        }
+        .task { sample = await project.still(at: 0, maxSize: CGSize(width: 240, height: 240)) }
+    }
+
+    /// The selected segment, when there are several.
+    private var segment: Int? {
+        guard project.clips.count > 1, let id = state.selectedClip else { return nil }
+        return project.clips.firstIndex { $0.id == id }
+    }
+
+    private var binding: Binding<ImageFilter> {
+        Binding(get: {
+            var filter = (segment.map { project.clips[$0].filter } ?? project.clips.first?.filter) ?? ImageFilter()
+            filter.scope = project.edit.filterScope
+            return filter
+        }, set: { value in
+            var next = project.edit
+            next.filterScope = value.scope
+            if let i = segment { next.clips[i].filter = value } else { for j in next.clips.indices { next.clips[j].filter = value } }
+            project.edit = next
+        })
     }
 }
 

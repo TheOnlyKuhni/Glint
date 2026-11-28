@@ -431,13 +431,14 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
         let image: ObjectIdentifier
         let annotations: [Annotation]
         let background: BackgroundStyle?
+        let filter: ImageFilter
         let counter: CounterSettings
         let format: ImageFormat
     }
 
     private var exportKey: ExportKey {
         ExportKey(image: ObjectIdentifier(doc.baseImage), annotations: doc.annotations, background: doc.displayBackground,
-                  counter: doc.counter, format: Defaults[Prefs.fileFormat])
+                  filter: doc.filter, counter: doc.counter, format: Defaults[Prefs.fileFormat])
     }
 
     /// Renders the export ahead of time (e.g. when the pointer reaches "Drag Me") so dragging starts instantly.
