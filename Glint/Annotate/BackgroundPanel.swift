@@ -102,6 +102,8 @@ struct BackgroundControls: View {
                     imageSection
                     wallpaperSection.id(wallpaperLoaded)
                     colorSection
+                    // Only image and wallpaper backdrops can be blurred.
+                    if isImageFill { blurSection }
                 }
                 .sectionBreak()
                 sliders.sectionBreak()
@@ -245,6 +247,20 @@ struct BackgroundControls: View {
         .frame(width: 310)
     }
 
+    /// How blurred an image or wallpaper backdrop is: four steps, named above the slider.
+    private var blurSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                sectionTitle("Blur")
+                Spacer(minLength: 4)
+                Text(["None", "Light", "Medium", "Strong"][min(max(blurLevel, 0), 3)])
+                    .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
+            }
+            StepSlider(value: Binding(get: { Double(blurLevel) }, set: { setBlur(Int($0.rounded())) }), range: 0...3, step: 1, ticks: 4)
+                .help("How blurred the image backdrop is")
+        }
+    }
+
     /// A slider's shown range: points for a screenshot, percent for a video.
     private func shown(_ points: CGFloat) -> CGFloat { target.showsPercent ? 100 : points }
 
@@ -330,18 +346,7 @@ struct BackgroundControls: View {
                 .frame(maxWidth: .infinity)
                 .disabled(target.style == nil || target.style?.fill == .transparent)
             }
-            // How blurred an image or wallpaper backdrop is: four steps, named above the slider.
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    sectionTitle("Blur")
-                    Spacer(minLength: 4)
-                    Text(["None", "Light", "Medium", "Strong"][min(max(blurLevel, 0), 3)])
-                        .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white)
-                }
-                StepSlider(value: Binding(get: { Double(blurLevel) }, set: { setBlur(Int($0.rounded())) }), range: 0...3, step: 1, ticks: 4)
-            }
-            .disabled(!isImageFill)
-            .help(isImageFill ? "How blurred the image backdrop is" : "For image and wallpaper backdrops")
+
         }
     }
 

@@ -174,18 +174,22 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         }
     }
 
+    /// Redrawing the canvas redraws its layers. Goes by the value set, not by reading it back: the canvas draws nothing
+    /// itself, so AppKit reports false right away and the backdrop only redrew when the layout changed (Padding).
     override var needsDisplay: Bool {
-        didSet {
-            guard needsDisplay else { return }
+        get { super.needsDisplay }
+        set {
+            super.needsDisplay = newValue
+            guard newValue else { return }
             overlay.needsDisplay = true
             backdropView.needsDisplay = true
             selectionView.needsDisplay = true
         }
     }
 
-    private func makeRenderer() -> AnnotationRenderer {
+    private func makeRenderer(base: CGImage? = nil) -> AnnotationRenderer {
         let needsEffects = doc.annotations.contains { $0.kind == .redact }
-        var renderer = AnnotationRenderer(baseImage: doc.baseImage, imageSize: doc.imageSize,
+        var renderer = AnnotationRenderer(baseImage: base ?? doc.baseImage, imageSize: doc.imageSize,
                                           effects: needsEffects ? doc.effects : nil)
         renderer.counter = doc.counter
         renderer.images = doc.images
@@ -196,8 +200,22 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     }
 
     func drawBackdrop(in ctx: CGContext) {
-        makeRenderer().draw(doc.annotations, in: ctx, editingTextID: doc.editingTextID, parts: .backdrop)
+        makeRenderer(base: insetSource()).draw(doc.annotations, in: ctx, editingTextID: doc.editingTextID, parts: .backdrop)
     }
+
+    /// The inset (and auto-balance) take the screenshot's edge color: with a filter on the capture, the filtered one,
+    /// from a small filtered copy (cached per screenshot and filter).
+    private func insetSource() -> CGImage {
+        let filter = doc.filter
+        guard filter.scope == .content, !filter.isIdentity, doc.background.map({ $0.insetPoints > 0 || $0.autoBalance }) == true else {
+            return doc.baseImage
+        }
+        if let cached = insetCache, cached.base === doc.baseImage, cached.filter == filter { return cached.image }
+        let image = FilterControls.sample(of: doc.baseImage, width: 400).map { filter.apply($0) } ?? doc.baseImage
+        insetCache = (doc.baseImage, filter, image)
+        return image
+    }
+    private var insetCache: (base: CGImage, filter: ImageFilter, image: CGImage)?
 
     func drawOverlay(in ctx: CGContext) {
         makeRenderer().draw(doc.annotations, in: ctx, editingTextID: doc.editingTextID, parts: .overlay)

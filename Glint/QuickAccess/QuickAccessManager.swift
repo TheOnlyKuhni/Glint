@@ -405,7 +405,10 @@ final class QuickAccessManager {
            let window = Self.frontWindow(of: app.processIdentifier) {
             captureFront = (app, window)
         }
-        NSApp.bringToFront()
+        // With an editor open behind another app, Glint doesn't activate: activating brings all its windows forward,
+        // and when macOS took a moment, the editor came up in front of the app being captured after it had been sent
+        // back (the screenshot showed the editor instead). The overlay is a non-activating panel and takes the keys anyway.
+        if captureFront == nil { NSApp.bringToFront() }
         updateLevels()
     }
 

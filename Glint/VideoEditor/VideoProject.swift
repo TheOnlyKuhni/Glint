@@ -630,7 +630,7 @@ final class VideoProject: ObservableObject {
         let canvas = VideoBackdrop(video: sourceSize, background: background)
         var backdrop: CGImage?, plain: CGImage?
         if background.isVisible {
-            backdrop = canvas.drawBackdrop(frame: edgeFrameIfNeeded())
+            backdrop = canvas.drawBackdrop(frame: insetFrame())
             plain = Self.drawBackdrop(background.fill, size: canvas.size)
         }
         return VideoRenderSettings(sourceSize: sourceSize, canvasSize: canvas.size, card: canvas.video, backdrop: backdrop,
@@ -722,14 +722,26 @@ final class VideoProject: ObservableObject {
     /// The backdrop for the editor preview: the whole canvas around the video (shadow, inset, auto-balance included)
     /// about 1200 pixels wide, cached per background.
     func previewBackdrop() -> CGImage? {
-        let frame = edgeFrameIfNeeded()
-        if let cached = backdropCache, cached.background == background, cached.hasFrame == (frame != nil) { return cached.image }
+        let frame = insetFrame()
+        if let cached = backdropCache, cached.background == background, cached.frame === frame { return cached.image }
         let canvas = VideoBackdrop(video: sourceSize, background: background)
         let image = canvas.drawBackdrop(frame: frame, scale: min(1200 / max(canvas.size.width, 1), 1))
-        backdropCache = (background, frame != nil, image)
+        backdropCache = (background, frame, image)
         return image
     }
-    private var backdropCache: (background: VideoBackground, hasFrame: Bool, image: CGImage?)?
+    private var backdropCache: (background: VideoBackground, frame: CGImage?, image: CGImage?)?
+
+    /// The frame the inset's color comes from: with the filter on the video ("Capture"), filtered like the first
+    /// segment, so the inset takes the look too (cached per filter).
+    private func insetFrame() -> CGImage? {
+        guard let frame = edgeFrameIfNeeded() else { return nil }
+        guard edit.filterScope == .content, let filter = clips.first?.filter, !filter.isIdentity else { return frame }
+        if let cached = insetFrameCache, cached.frame === frame, cached.filter == filter { return cached.image }
+        let image = filter.apply(frame)
+        insetFrameCache = (frame, filter, image)
+        return image
+    }
+    private var insetFrameCache: (frame: CGImage, filter: ImageFilter, image: CGImage)?
 
     /// A frame of the recording for the inset's and auto-balance's edge color (loaded once, when first needed).
     private var edgeFrame: CGImage?
