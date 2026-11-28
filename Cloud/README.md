@@ -3,7 +3,10 @@
 The share-link service behind Glint's link button: a Cloudflare Worker that stores uploads in R2, keeps their
 details in D1 and serves them as share pages. It runs on Cloudflare's free plan.
 
-- **No accounts.** Each Mac registers once and gets an install token (kept in its Keychain; only a hash is stored).
+- **Accounts without email or passwords.** Each Mac registers once and gets a token (kept in its Keychain; only a hash
+  is stored); that Mac is the account. More devices join it: "Add a Device" in Glint makes a one-time code (and a QR
+  code, valid 10 minutes) that signs a browser in to the web library or lets another Mac join. Browsers can add
+  passkeys to sign in again; a recovery key (shown once in Glint) gets the account back when every device is lost.
 - **Fixed quota per install** (`QUOTA_BYTES`, 500 MB). The app checks before sending; the Worker enforces it.
 - **Uploads expire** after `KEEP_DAYS` (30). A daily cron trigger deletes them and gives the space back.
 - **Only Glint's formats** (PNG, JPEG, HEIC, TIFF, GIF, MP4, MOV), never HTML or SVG, and served with `nosniff`.
@@ -21,6 +24,12 @@ details in D1 and serves them as share pages. It runs on Cloudflare's free plan.
 | `POST /v1/space-request` | "Request More Space": recorded and pinged to the owner |
 | `GET /<id>` | Share page (preview tags for Slack, iMessage…) |
 | `GET /<id>.<ext>` | The file, with range requests; `?download` saves it |
+| `GET /v1/account` | Devices, passkey count, whether there's a recovery key |
+| `POST /v1/account/pairing` | One-time code + QR URL for "Add a Device" |
+| `POST /v1/account/recovery-key` | New recovery key (the old one stops working) |
+| `POST /v1/account/join` | This Mac joins another account (`code` or `recoveryKey`); its uploads move along |
+| `DELETE /v1/account/devices/<id>` | Signs a device out |
+| `GET /library`, `/login`, `/pair[/<code>]` | Web library (works on phones), sign-in (passkey or recovery key), pairing |
 | `GET, POST /<id>/report` | Report form; reports are pinged to the owner with Take Down buttons |
 | `POST /admin/takedown/<id>[?block]` | Owner only (`ADMIN_TOKEN`): removes a file, `block` also stops its Mac uploading |
 | `GET /terms` | The beta's terms |
@@ -61,6 +70,7 @@ once the Worker is on a custom domain.
 npm run db:local
 npx wrangler dev --local --test-scheduled --var QUOTA_BYTES:3000 --var MAX_FILE_BYTES:2500 --var ADMIN_TOKEN:test
 BASE=http://localhost:8787 npm run smoke   # in another terminal
+BASE=http://localhost:8787 test/accounts.sh
 ```
 
 To try the Debug app against it: `defaults write com.philippk.glint cloud.serverURL http://localhost:8787`, then

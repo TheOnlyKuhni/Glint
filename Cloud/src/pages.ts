@@ -1,6 +1,7 @@
 // The few HTML pages Glint Cloud serves. No scripts; styles are inline.
 
-import { megabytes, type Env, type Upload } from "./index";
+import type { Env, Upload } from "./index";
+import { megabytes } from "./util";
 
 const style = `
   :root { color-scheme: dark; --bg: #171717; --box: #212121; --line: #303030; --text: #e5e5e5; --dim: #9a9a9a; --accent: #3478f6; }
@@ -31,6 +32,26 @@ const style = `
   button:hover { filter: brightness(0.92); }
   .hint { color: var(--dim); font-weight: normal; }
   .problem { color: #ff8a80 !important; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; margin: 12px 0 8px; }
+  .tile { background: var(--box); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .tile .thumb { display: block; aspect-ratio: 4 / 3; background: #0e0e0e; }
+  .tile .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .tile .thumb .video { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--dim); font-size: 13px; }
+  .tile .info { padding: 8px 10px; }
+  .tile .title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .tile .sub { font-size: 12px; color: var(--dim); }
+  .tile .actions { display: flex; gap: 6px; padding: 0 10px 10px; }
+  .small { padding: 3px 10px; font-size: 12px; background: #2f2f2f; color: var(--text); }
+  .danger { background: #3a2222; color: #ff8a80; }
+  .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 6px 0 4px; }
+  .bar div { height: 100%; background: var(--accent); }
+  .rows { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--box); }
+  .row:first-child { border-top: 0; }
+  .row .grow { flex: 1; min-width: 0; }
+  .row form { margin: 0; }
+  .code { font: 600 22px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 2px; text-transform: uppercase; text-align: center; }
+  .wide { max-width: 1100px; }
   .beta { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 999px; border: 1px solid var(--line); font-size: 11px; }
 `;
 
@@ -38,7 +59,7 @@ function escape(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 }
 
-function page(title: string, body: string, head = ""): string {
+function page(title: string, body: string, head = "", script = false): string {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -48,6 +69,7 @@ function page(title: string, body: string, head = ""): string {
 <title>${escape(title)}</title>
 ${head}
 <style>${style}</style>
+${script ? '<script src="/app.js" defer></script>' : ""}
 </head>
 <body>
 ${body}
@@ -134,9 +156,181 @@ export function homePage(): string {
 <main><div class="card">
   <h1>Glint Cloud <span class="beta">Beta</span></h1>
   <p>Share links for screenshots and recordings made with Glint, the free screenshot app for the Mac.</p>
+  <p><a class="button" href="/library">Open your library</a></p>
   <p><a href="https://github.com/TheOnlyKuhni/Glint">Get Glint on GitHub</a></p>
 </div></main>`);
 }
+
+/** "Add a Device": the QR code's page. The button (a POST) adds this browser, so link previews don't use the code. */
+export function pairPage(code: string, problem = ""): string {
+  return page("Add this device", `
+<main><div class="card">
+  <h1>Add this device</h1>
+  <p>This browser will show your Glint Cloud library. Make a code in Glint on your Mac: Settings › Cloud › Add a Device.</p>
+  ${problem ? `<p class="problem">${escape(problem)}</p>` : ""}
+  <form method="post" action="/pair">
+    <p><input class="code" name="code" value="${escape(code)}" placeholder="ABCD-EFGH" maxlength="9" autocomplete="one-time-code" autocapitalize="characters" required></p>
+    <p><button type="submit">Add This Device</button></p>
+  </form>
+</div></main>`);
+}
+
+/** Signing in again: a passkey, or the recovery key, or a new code from Glint. */
+export function loginPage(problem = ""): string {
+  return page("Sign in to Glint Cloud", `
+<main><div class="card">
+  <h1>Your Glint Cloud library</h1>
+  <p>Sign in with a passkey you added before, or add this device with a code from Glint on your Mac.</p>
+  ${problem ? `<p class="problem">${escape(problem)}</p>` : ""}
+  <p><button data-action="passkey-login">Sign In With a Passkey</button></p>
+  <p id="passkey-status" class="problem"></p>
+  <p><a href="/pair">Add this device with a code</a></p>
+  <details>
+    <summary>Use your recovery key</summary>
+    <form method="post" action="/login/recover">
+      <p><input class="code" name="key" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" required></p>
+      <p><button type="submit">Sign In</button></p>
+    </form>
+  </details>
+</div></main>`, "", true);
+}
+
+interface LibraryData {
+  origin: string;
+  used: number;
+  quota: number;
+  uploads: Upload[];
+  devices: { id: string; kind: string; name: string; created_at: number; last_seen: number; current: boolean }[];
+  passkeys: { id: string; name: string; created_at: number; last_used: number | null }[];
+}
+
+/** The library: storage, every upload as a tile (copy, open, delete), devices and passkeys. */
+export function libraryPage(data: LibraryData): string {
+  const percent = Math.min(100, Math.round((data.used / Math.max(1, data.quota)) * 100));
+  const tiles = data.uploads.map((u) => {
+    const ext = u.name.split(".").pop()!.toLowerCase();
+    const file = `/${u.id}.${ext}`;
+    const isVideo = u.content_type.startsWith("video/");
+    const days = Math.max(1, Math.ceil((u.expires_at - Date.now() / 1000) / 86_400));
+    return `<div class="tile">
+  <a class="thumb" href="/${u.id}">${isVideo ? '<div class="video">▶︎ Video</div>' : `<img src="${file}" alt="" loading="lazy">`}</a>
+  <div class="info"><div class="title" title="${escape(u.name)}">${escape(u.name)}</div>
+  <div class="sub">${megabytes(u.size)} · ${u.views} view${u.views === 1 ? "" : "s"} · ${days} day${days === 1 ? "" : "s"} left</div></div>
+  <div class="actions">
+    <button class="small" data-copy="${data.origin}/${u.id}">Copy Link</button>
+    <form method="post" action="/library/delete/${u.id}" data-confirm="Delete ${escape(u.name)}? Its link stops working for everyone.">
+      <button class="small danger" type="submit">Delete</button></form>
+  </div>
+</div>`;
+  }).join("\n");
+
+  const devices = data.devices.map((d) => `<div class="row">
+  <div class="grow"><div>${escape(d.name)}${d.current ? ' <span class="beta">This device</span>' : ""}</div>
+  <div class="sub hint">${d.kind === "mac" ? "Glint on a Mac" : "Browser"} · added ${date(d.created_at)} · last seen ${date(d.last_seen)}</div></div>
+  ${d.current ? "" : `<form method="post" action="/library/devices/${d.id}/remove" data-confirm="Remove ${escape(d.name)}? It's signed out of Glint Cloud.">
+    <button class="small danger" type="submit">Remove</button></form>`}
+</div>`).join("\n");
+
+  const passkeys = data.passkeys.map((p) => `<div class="row">
+  <div class="grow"><div>Passkey from ${escape(p.name)}</div>
+  <div class="sub hint">added ${date(p.created_at)}${p.last_used ? ` · last used ${date(p.last_used)}` : ""}</div></div>
+  <form method="post" action="/library/passkeys/${escape(p.id)}/remove" data-confirm="Remove this passkey? It can't sign in any more.">
+    <button class="small danger" type="submit">Remove</button></form>
+</div>`).join("\n");
+
+  return page("Glint Cloud library", `
+<div class="prose wide">
+  <h1>Your library <span class="beta">Beta</span></h1>
+  <div class="bar"><div style="width:${percent}%"></div></div>
+  <p class="hint">${megabytes(data.used)} of ${megabytes(data.quota)} used · ${data.uploads.length} upload${data.uploads.length === 1 ? "" : "s"}</p>
+  ${data.uploads.length ? `<div class="grid">${tiles}</div>` : "<p>Nothing uploaded yet. Upload from Glint with the cloud button on a Quick Access card.</p>"}
+
+  <h2 id="devices">Devices</h2>
+  <div class="rows">${devices}</div>
+  <p class="hint">To add a phone or another computer, choose Add a Device in Glint on your Mac (Settings › Cloud).</p>
+
+  <h2>Passkeys</h2>
+  ${data.passkeys.length ? `<div class="rows">${passkeys}</div>` : "<p class=\"hint\">With a passkey, this browser can sign in again with Face ID or Touch ID, without a code from your Mac.</p>"}
+  <p><button data-action="passkey-add">Add a Passkey</button></p>
+  <p id="passkey-status" class="problem"></p>
+
+  <form method="post" action="/logout" data-confirm="Sign out of Glint Cloud on this device?"><p><button class="small" type="submit">Sign Out</button></p></form>
+</div>`, "", true);
+}
+
+function date(seconds: number): string {
+  return new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+}
+
+/** The pages' only script: passkeys, Copy Link and confirmations. No libraries. */
+export const appScript = `"use strict";
+const toBuffer = (s) => { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).buffer; };
+const toBase64URL = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
+const status = (text) => { const el = document.getElementById("passkey-status"); if (el) el.textContent = text; };
+
+async function post(path, body) {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || "Something went wrong. Please try again.");
+  return data;
+}
+
+function credentialJSON(credential, extra) {
+  return { id: credential.id, rawId: toBase64URL(credential.rawId), type: credential.type,
+    authenticatorAttachment: credential.authenticatorAttachment || undefined,
+    clientExtensionResults: credential.getClientExtensionResults(), response: extra };
+}
+
+async function addPasskey() {
+  const { challengeID, options } = await post("/webauthn/register/options");
+  const publicKey = { ...options, challenge: toBuffer(options.challenge), user: { ...options.user, id: toBuffer(options.user.id) },
+    excludeCredentials: (options.excludeCredentials || []).map((c) => ({ ...c, id: toBuffer(c.id) })) };
+  const credential = await navigator.credentials.create({ publicKey });
+  const r = credential.response;
+  await post("/webauthn/register/verify", { challengeID, response: credentialJSON(credential, {
+    clientDataJSON: toBase64URL(r.clientDataJSON), attestationObject: toBase64URL(r.attestationObject),
+    transports: r.getTransports ? r.getTransports() : [] }) });
+  location.reload();
+}
+
+async function signInWithPasskey() {
+  const { challengeID, options } = await post("/webauthn/login/options");
+  const publicKey = { ...options, challenge: toBuffer(options.challenge),
+    allowCredentials: (options.allowCredentials || []).map((c) => ({ ...c, id: toBuffer(c.id) })) };
+  const credential = await navigator.credentials.get({ publicKey });
+  const r = credential.response;
+  await post("/webauthn/login/verify", { challengeID, response: credentialJSON(credential, {
+    clientDataJSON: toBase64URL(r.clientDataJSON), authenticatorData: toBase64URL(r.authenticatorData),
+    signature: toBase64URL(r.signature), userHandle: r.userHandle ? toBase64URL(r.userHandle) : undefined }) });
+  location.href = "/library";
+}
+
+document.addEventListener("click", async (event) => {
+  const copy = event.target.closest("[data-copy]");
+  if (copy) {
+    await navigator.clipboard.writeText(copy.dataset.copy);
+    const label = copy.textContent;
+    copy.textContent = "Copied";
+    setTimeout(() => { copy.textContent = label; }, 1500);
+    return;
+  }
+  const button = event.target.closest("[data-action]");
+  if (!button) return;
+  status("");
+  try {
+    if (button.dataset.action === "passkey-add") await addPasskey();
+    if (button.dataset.action === "passkey-login") await signInWithPasskey();
+  } catch (error) {
+    if (error && error.name === "NotAllowedError") return; // cancelled
+    status(error.message || String(error));
+  }
+});
+
+document.addEventListener("submit", (event) => {
+  const form = event.target.closest("form[data-confirm]");
+  if (form && !confirm(form.dataset.confirm)) event.preventDefault();
+});
+`;
 
 export function termsPage(env: Env): string {
   const contact = env.REPORT_EMAIL
@@ -165,8 +359,10 @@ export function termsPage(env: Env): string {
   <h2>Reports and takedowns</h2>
   <p>To report a file, use the Report link on its page, or contact ${contact} with its link.</p>
   <h2>Privacy</h2>
-  <p>Glint Cloud stores the files you upload, their names, sizes and view counts, and a hashed form of the network
-  address that registered your Mac (to limit abuse). It has no accounts and doesn't track viewers.</p>
+  <p>Glint Cloud stores the files you upload, their names, sizes and view counts, a hashed form of the network
+  address that registered your Mac (to limit abuse), and for your library: the names of the devices you add (like
+  "MacBook Pro" or "iPhone · Safari"), when they were last used, and the public part of your passkeys. It has no
+  email addresses or passwords and doesn't track viewers. Removing a device in Glint or in the library deletes it.</p>
   <p>The service is provided as is, without any warranty.</p>
 </div>`);
 }

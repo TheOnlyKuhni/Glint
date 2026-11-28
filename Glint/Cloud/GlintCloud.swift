@@ -1,6 +1,7 @@
 import Foundation
 import ImageIO
 import Security
+import SystemConfiguration
 
 /// Glint Cloud (Beta): the client for Glint's share-link service (the Worker in `Cloud/`).
 ///
@@ -120,6 +121,66 @@ enum GlintCloud {
         _ = try await send(path: "v1/space-request", method: "POST", headers: ["Content-Type": "application/json"], body: body)
     }
 
+    // MARK: Account
+
+    /// One device of the account: a Mac with Glint, or a browser showing the library.
+    struct Device: Decodable, Identifiable, Equatable {
+        let id: String
+        let kind: String
+        let name: String
+        let current: Bool
+        let addedAt: Date
+        let lastSeen: Date
+        var isMac: Bool { kind == "mac" }
+    }
+
+    struct Account: Decodable, Equatable {
+        let devices: [Device]
+        let passkeys: Int
+        let recoveryKeyCreatedAt: Date?
+    }
+
+    /// A one-time code for "Add a Device": `url` for the QR code (a browser), the code itself for another Mac.
+    struct Pairing: Decodable, Equatable {
+        let code: String
+        let url: URL
+        let expiresAt: Date
+    }
+
+    /// The account this Mac belongs to (nil before the first upload).
+    static func account() async throws -> Account? {
+        guard isRegistered else { return nil }
+        return try decode(Account.self, from: await send(path: "v1/account"))
+    }
+
+    static func createPairing() async throws -> Pairing {
+        try decode(Pairing.self, from: await send(path: "v1/account/pairing", method: "POST"))
+    }
+
+    /// A new recovery key; the previous one stops working. The service only keeps its hash.
+    static func createRecoveryKey() async throws -> String {
+        struct Key: Decodable { let key: String }
+        return try decode(Key.self, from: await send(path: "v1/account/recovery-key", method: "POST")).key
+    }
+
+    /// This Mac joins another account (code from one of its devices, or its recovery key) and takes its uploads along.
+    static func join(code: String? = nil, recoveryKey: String? = nil) async throws {
+        guard let server = serverURL else { return }
+        let body = try JSONEncoder().encode(code.map { ["code": $0] } ?? ["recoveryKey": recoveryKey ?? ""])
+        struct Joined: Decodable { let token: String }
+        let data = try await send(path: "v1/account/join", method: "POST", headers: ["Content-Type": "application/json"], body: body)
+        Keychain.setToken(try decode(Joined.self, from: data).token, for: server)
+    }
+
+    static func removeDevice(id: String) async throws {
+        _ = try await send(path: "v1/account/devices/\(id)", method: "DELETE")
+    }
+
+    /// The Mac's name as set in System Settings › General › Sharing.
+    static var deviceName: String {
+        (SCDynamicStoreCopyComputerName(nil, nil) as String?) ?? "Mac"
+    }
+
     /// Deletes every upload from this Mac.
     static func deleteAll() async throws {
         guard isRegistered else { return }
@@ -152,6 +213,8 @@ enum GlintCloud {
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("Glint/\(Bundle.main.shortVersion)", forHTTPHeaderField: "User-Agent")
+        // Shown in the account's device list ("MacBook Pro").
+        request.setValue(deviceName.addingPercentEncoding(withAllowedCharacters: .alphanumerics), forHTTPHeaderField: "X-Glint-Device")
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
         request.httpBody = body
 

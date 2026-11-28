@@ -19,5 +19,8 @@
   },
   "allowScripts": {
     "workerd@1.20261119.1": true
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^13.3.3"
   }
 }

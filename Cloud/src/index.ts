@@ -6,7 +6,9 @@
 // The service never leaves Cloudflare's free tier: Workers and D1 stop at their free limits on their own, and R2 (the
 // only part that would bill) is capped here: total storage, and R2 writes and reads per calendar month.
 
-import { homePage, messagePage, reportPage, reportReasons, sharePage, termsPage } from "./pages";
+import { accountAPI, authenticateMac, webRoutes } from "./accounts";
+import { appScript, homePage, messagePage, reportPage, reportReasons, sharePage, termsPage } from "./pages";
+import { clean, cleanName, decodeURIComponentSafe, html, int, json, megabytes, now, randomString, sha256 } from "./util";
 
 export interface Env {
   FILES: R2Bucket;
@@ -30,7 +32,7 @@ export interface Env {
   ADMIN_TOKEN?: string;
 }
 
-interface Install {
+export interface Install {
   id: string;
   quota_bytes: number;
   used_bytes: number;
@@ -86,8 +88,10 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   if (path.startsWith("/v1/")) {
     if (method === "POST" && path === "/v1/register") return register(request, env);
-    const install = await authenticate(request, env);
+    const install = await authenticateMac(request, env);
     if (!install) return json({ error: "unauthorized", message: "This Mac isn't registered with Glint Cloud." }, 401);
+    const account = await accountAPI(request, install, env, url);
+    if (account) return account;
     if (method === "GET" && path === "/v1/usage") return usage(install, env);
     if (method === "POST" && path === "/v1/uploads") return upload(request, install, env, url.origin);
     if (method === "DELETE" && path === "/v1/uploads") return deleteAll(install, env);
@@ -104,8 +108,14 @@ async function route(request: Request, env: Env): Promise<Response> {
   const reportMatch = path.match(/^\/([A-Za-z0-9]{10})\/report$/);
   if (reportMatch && (method === "GET" || method === "POST")) return report(request, reportMatch[1], env, url.origin);
 
+  const web = await webRoutes(request, env, url);
+  if (web) return web;
+
   if (method !== "GET" && method !== "HEAD") return new Response("Method not allowed", { status: 405 });
   if (path === "/") return html(homePage());
+  if (path === "/app.js") {
+    return new Response(appScript, { headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "public, max-age=300" } });
+  }
   if (path === "/terms") return html(termsPage(env));
 
   // /<id> = share page, /<id>.<ext> = the file.
@@ -138,13 +148,6 @@ async function register(request: Request, env: Env): Promise<Response> {
   await env.DB.prepare("INSERT INTO installs (id, token_hash, ip_hash, created_at, quota_bytes) VALUES (?, ?, ?, ?, ?)")
     .bind(id, await sha256(token), ipHash, now(), int(env.QUOTA_BYTES)).run();
   return json({ token, quota: int(env.QUOTA_BYTES), keepDays: int(env.KEEP_DAYS) }, 201);
-}
-
-async function authenticate(request: Request, env: Env): Promise<Install | null> {
-  const token = request.headers.get("Authorization")?.match(/^Bearer (gc_[A-Za-z0-9]+)$/)?.[1];
-  if (!token) return null;
-  return env.DB.prepare("SELECT id, quota_bytes, used_bytes, disabled FROM installs WHERE token_hash = ?")
-    .bind(await sha256(token)).first<Install>();
 }
 
 async function usage(install: Install, env: Env): Promise<Response> {
@@ -471,70 +474,4 @@ async function meter(env: Env, kind: "writes" | "reads"): Promise<number> {
 
 async function refund(env: Env, installID: string, size: number): Promise<void> {
   await env.DB.prepare("UPDATE installs SET used_bytes = MAX(0, used_bytes - ?) WHERE id = ?").bind(size, installID).run();
-}
-
-// MARK: Helpers
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
-  });
-}
-
-function html(body: string, status = 200, extra: Record<string, string> = {}): Response {
-  return new Response(body, {
-    status,
-    headers: {
-      "Content-Type": "text/html; charset=utf-8",
-      "X-Content-Type-Options": "nosniff",
-      "Referrer-Policy": "no-referrer",
-      "Content-Security-Policy": "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; form-action 'self'",
-      ...extra,
-    },
-  });
-}
-
-function now(): number {
-  return Math.floor(Date.now() / 1000);
-}
-
-function int(value: string): number {
-  return Number.parseInt(value, 10);
-}
-
-export function megabytes(bytes: number): string {
-  if (bytes < 1_000_000) return `${bytes > 0 ? Math.max(1, Math.round(bytes / 1000)) : 0} KB`;
-  return bytes >= 1_000_000_000 ? `${(bytes / 1_000_000_000).toFixed(1)} GB` : `${Math.round(bytes / 1_000_000)} MB`;
-}
-
-const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-
-/** Random letters and digits (62 symbols; the modulo bias of 256 % 62 is negligible for ids). */
-function randomString(length: number): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(length));
-  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
-}
-
-async function sha256(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** A file name that's safe to store and show: no paths or control characters, at most 200 characters. */
-function cleanName(name: string): string {
-  return name.replace(/[\u0000-\u001f\u007f/\\]/g, "").trim().slice(-200);
-}
-
-/** Text from a form: no control characters except line breaks, trimmed, at most `max` characters. */
-function clean(text: string, max: number): string {
-  return text.replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, " ").trim().slice(0, max);
-}
-
-function decodeURIComponentSafe(value: string): string {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return "";
-  }
 }
