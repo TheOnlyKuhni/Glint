@@ -7,7 +7,7 @@
 **Screenshots, screen recordings and annotations for macOS, right from the menu bar.**
 
 ![macOS 15+](https://img.shields.io/badge/macOS-15%2B-blue)
-![Version 1.0](https://img.shields.io/badge/version-1.0-blue)
+![Version 1.1](https://img.shields.io/badge/version-1.1-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 <br>

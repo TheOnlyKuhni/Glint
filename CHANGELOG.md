@@ -4,8 +4,25 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 
 ## [Unreleased]
 
+## [1.1]
+
 ### Added
 
+- Text in captures: Glint reads the text of every screenshot in the Capture History in the background and keeps it
+  with the capture. Capture History has a search field (top left, ⌘F, or just start typing) that finds captures by
+  their text, name or app
+- Select and copy text in a screenshot: with the Select tool, drag across text, double-click a word or triple-click a
+  line, then ⌘C
+- Glint Cloud search by text: a screenshot's text goes along with its upload, and the Glint Cloud Library's search
+  finds uploads by their name or text (also uploads from your other devices)
+- Filters in both editors: looks (Vivid, Warm, Cool, Fade, Dramatic, Mono, Noir, Sepia, Ocean) with a Strength, and
+  Adjust with light (exposure, contrast, highlights, shadows), color (a color profile, saturation, vibrance, hue) and
+  effects (sharpness, sepia, a tint color). A filter covers the capture or everything (background and annotations
+  too); in the video editor each segment can have its own. Save your own filters as presets, shared by both editors
+- 17 background images that ship with Glint (gradients of light, landscapes, Liquid Glass and viscous drips)
+- The video editor's Background has everything the screenshot editor's has: inset, auto-balance, brightness, blur,
+  alignment, wallpapers and presets, and looks the same
+- Moving an object with ⇧ shows a guide along the axis it's locked to
 - Glint Cloud (beta): the link button on a Quick Access card (also in Capture History and a pin's menu) uploads the
   capture and copies a share link. Uploads expire after 30 days, each Mac has a fixed amount of storage, and
   Settings › Cloud shows what's used and deletes all uploads. Shown once the build has a Glint Cloud address; the
@@ -38,6 +55,13 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 
 ### Changed
 
+- Both editors look and work alike: the same rail, white headlines with a short description, a subheading over every
+  setting, checkboxes, and Share, Export and Done in the head bar (the screenshot editor's Save as… is now Export; the
+  video editor's Save is now Done)
+- Tooltips appear right away
+- Gradients and images show one row each, with Show more; Blur appears under Plain color for image backdrops
+- Crop › Straighten keeps the image's size: the turned capture shrinks to fit and the corners get the crop's Fill
+- Default shortcuts: ⇧⌘3, ⇧⌘4, ⇧⌘5 and ⌃⌥⌘H for the Capture History (Capture Area & Copy has none by default)
 - Hover hints on Quick Access cards reach past the card's edges instead of being cut off
 - The Add Image panel no longer shows a long hint at the bottom
 - Editor sidebars (Annotate, Background, Add Image, Crop, Resize) are grouped into clearly separated sections, with
@@ -50,6 +74,10 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 
 ### Fixed
 
+- Changing a background (fill, corners, shadow, brightness…) shows at once, not only after moving Padding
+- Picking a backdrop while the background was None showed nothing until Padding was raised
+- Capturing while an editor was open behind another app could capture the editor instead of the app in front
+- Swiping away a Quick Access card whose recording is open in the video editor: Save now lets the card go
 - The full screen button next to the size fields (recording, All-In-One) reacts to hovering
 - The magnifier's center marker is dark over light pixels, so it's visible on white
 
