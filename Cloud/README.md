@@ -18,6 +18,7 @@ details in D1 and serves them as share pages. It runs on Cloudflare's free plan.
 | `POST /v1/register` | New install token |
 | `GET /v1/usage` | Storage used, quota, number of uploads, limits |
 | `POST /v1/uploads` | Upload; headers `X-Glint-Filename` (percent-encoded) and `X-Glint-Scale` (2 = Retina) |
+| `GET /v1/uploads/<id>/file` | The file for its owner (Glint's library window), whatever its access |
 | `DELETE /v1/uploads/<id>` | Delete one upload |
 | `GET /v1/uploads` | This install's uploads (Settings › Cloud › Uploads) |
 | `DELETE /v1/uploads` | Delete all of this install's uploads |

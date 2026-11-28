@@ -142,7 +142,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         .pinImage: "Keep an image floating above all windows.",
         .openHistory: "Browse and restore recent captures.",
         .uploadLastCapture: "Upload the newest capture to Glint Cloud and copy its link.",
-        .openCloudLibrary: "Your Glint Cloud uploads in the browser.",
+        .openCloudLibrary: "Your Glint Cloud uploads and collections.",
     ]
 
     @objc private func performAction(_ sender: NSMenuItem) {

@@ -59,6 +59,8 @@ B=$(register)
 check "others' uploads can't be collected" "$(status -H "Authorization: Bearer $B" -X POST -H 'Content-Type: application/json' -d "{\"name\":\"Theft\",\"uploadIDs\":[\"$one\"]}" "$BASE/v1/collections"; grep -o '"count":0' "$tmp/body")" '201"count":0'
 check "others can't change it" "$(status -H "Authorization: Bearer $B" -X DELETE "$BASE/v1/collections/$cid")" 404
 
+check "owner downloads a private file" "$(status "${a[@]}" "$BASE/v1/uploads/$one/file")" 200
+check "others can't" "$(status -H "Authorization: Bearer $B" "$BASE/v1/uploads/$one/file")" 404
 check "delete the collection" "$(json DELETE "/v1/collections/$cid" '')" 200
 check "its link is gone" "$(status "$BASE/c/$cid")" 404
 check "its files stay" "$(status -b "$tmp/owner" "$BASE/$three")" 200

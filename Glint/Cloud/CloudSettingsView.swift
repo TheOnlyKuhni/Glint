@@ -29,6 +29,8 @@ struct CloudSettingsView: View {
                     }
                     Text("Upload a capture and get a link you can paste anywhere: with the cloud button on a Quick Access card, Glint Cloud in any Share menu, \"Upload Last Capture\" in the menu bar, or automatically after each capture (Settings › General).")
                         .foregroundStyle(.secondary)
+                    Button("Open Library…") { CloudLibraryWindow.show() }
+                        .padding(.top, 4)
                 }
                 .padding(.vertical, 2)
             }

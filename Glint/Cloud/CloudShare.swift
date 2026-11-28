@@ -50,17 +50,9 @@ final class CloudShare {
         shared.share(file)
     }
 
-    /// "Glint Cloud Library" (menu bar, shortcut, `glint://open-cloud-library`): the web library in the default
-    /// browser, signed in.
+    /// "Glint Cloud Library" (menu bar, shortcut, `glint://open-cloud-library`): the library window.
     static func openLibrary() {
-        guard GlintCloud.isAvailable else { NSSound.beep(); return }
-        Task {
-            do {
-                NSWorkspace.shared.open(try await GlintCloud.libraryLink())
-            } catch {
-                Toast.show(title: "Couldn't open the library", detail: (error as? GlintCloud.Failure)?.message ?? error.localizedDescription)
-            }
-        }
+        CloudLibraryWindow.show()
     }
 
     /// Bumped when "Who Can See" changed something, so Settings › Cloud reloads its list.
