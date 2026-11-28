@@ -113,6 +113,16 @@ final class HistoryModel: ObservableObject {
     @Published var scrollTarget: URL?
     /// Loaded thumbnails, for the drag images.
     var thumbnails: [URL: NSImage] = [:]
+    /// Where each thumbnail is on screen right now (window coordinates, top left), for finding the one under the
+    /// pointer. SwiftUI's own hover tracking lagged behind the scrolling row and picked a neighbor.
+    var thumbFrames: [URL: CGRect] = [:]
+
+    /// The thumbnail under `point` (window coordinates, top left) becomes the selection.
+    func hover(at point: CGPoint?) {
+        let url = point.flatMap { p in visible.first { thumbFrames[$0.fileURL]?.contains(p) == true }?.fileURL }
+        if hovered != url { hovered = url }
+        if let url, selected != url { selected = url }
+    }
     var actions: HistoryActions?
 
     init() {
@@ -258,16 +268,37 @@ final class HistoryWindow: NSPanel, QLPreviewPanelDataSource, NSDraggingSource {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         animationBehavior = .none
         setFrame(screen.frame, display: false)
+        acceptsMouseMovedEvents = true
         contentView = NSHostingView(rootView: HistoryOverlay(model: model, size: screen.frame.size))
     }
 
     override var canBecomeKey: Bool { true }
+
+    // MARK: Hover
+
+    /// A point in the window, in the SwiftUI view's top-left coordinates.
+    private func pointerInView(_ windowPoint: NSPoint) -> CGPoint? {
+        guard let view = contentView else { return nil }
+        let p = view.convert(windowPoint, from: nil)
+        return view.isFlipped ? p : CGPoint(x: p.x, y: view.bounds.height - p.y)
+    }
+
+    func hoverAtMouse() {
+        model.hover(at: pointerInView(convertPoint(fromScreen: NSEvent.mouseLocation)))
+    }
 
     // MARK: Drag-out
 
     /// A drag that starts on a thumbnail takes the file out (⌥ held: no drag, so an ⌥-click restore can't start one).
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
+        case .mouseMoved:
+            model.hover(at: pointerInView(event.locationInWindow))
+        case .scrollWheel:
+            // The row moves under a still pointer: look again once it has.
+            super.sendEvent(event)
+            DispatchQueue.main.async { [weak self] in self?.hoverAtMouse() }
+            return
         case .leftMouseDown:
             mouseDown = nil
             if !event.modifierFlags.contains(.option), let url = model.hovered { mouseDown = (event, url) }
@@ -473,14 +504,10 @@ struct HistoryItem: View {
         VStack(spacing: 0) {
             thumb
                 .frame(width: 185, height: 130)
-                .onHover { hovering in
-                    if hovering {
-                        model.selected = entry.fileURL
-                        model.hovered = entry.fileURL
-                    } else if model.hovered == entry.fileURL {
-                        model.hovered = nil
-                    }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                    model.thumbFrames[entry.fileURL] = frame
                 }
+                .onDisappear { model.thumbFrames[entry.fileURL] = nil }
                 .onTapGesture {
                     // ⌘-click marks (for dragging several out at once); a click restores.
                     if NSEvent.modifierFlags.contains(.command) { model.toggleMark(entry.fileURL); return }
