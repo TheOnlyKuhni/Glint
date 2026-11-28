@@ -29,10 +29,22 @@ struct CloudSettingsView: View {
                     }
                     Text("Upload a capture and get a link you can paste anywhere: with the cloud button on a Quick Access card, Glint Cloud in any Share menu, \"Upload Last Capture\" in the menu bar, or automatically after each capture (Settings › General).")
                         .foregroundStyle(.secondary)
-                    Button("Open Library…") { CloudLibraryWindow.show() }
-                        .padding(.top, 4)
                 }
                 .padding(.vertical, 2)
+            }
+
+            Section("Library") {
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        Button("Open in Browser") {
+                            Task { if let url = try? await GlintCloud.libraryLink() { NSWorkspace.shared.open(url) } }
+                        }
+                        Button("Open Library…") { CloudLibraryWindow.show() }
+                    }
+                } label: {
+                    Text("Your uploads and collections")
+                    Text("Browse, search, rename and share them, and choose who can see each one.")
+                }
             }
 
             Section("Sharing") {
