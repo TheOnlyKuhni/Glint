@@ -67,7 +67,7 @@ readonly -a ALL_COMMANDS=(
   scrolling-capture capture-text capture-text-with-line-breaks capture-text-without-line-breaks
   toggle-overlays save-all-overlays close-all-overlays
   pin-image toggle-pins close-all-pins pin-last-screenshot
-  annotate-file annotate-clipboard annotate-last-screenshot upload-last-capture
+  annotate-file annotate-clipboard annotate-last-screenshot upload-last-capture open-cloud-library
   open-settings open-annotate open-video-editor pin
 )
 

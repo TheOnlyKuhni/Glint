@@ -69,12 +69,12 @@ struct CloudAccountSections: View {
         }
     }
 
-    /// The web library in the default browser, signed in with a fresh one-time code.
+    /// The web library in the default browser, signed in with a one-click link.
     private func openLibrary() async {
         openingLibrary = true
         defer { openingLibrary = false }
         do {
-            NSWorkspace.shared.open(try await GlintCloud.createPairing().url)
+            NSWorkspace.shared.open(try await GlintCloud.libraryLink())
             problem = nil
         } catch {
             problem = (error as? GlintCloud.Failure)?.message ?? "Couldn't reach Glint Cloud."

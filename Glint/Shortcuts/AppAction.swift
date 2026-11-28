@@ -20,7 +20,7 @@ enum AppAction: String, CaseIterable, Identifiable {
     // Annotate
     case annotateFile, annotateClipboard, annotateLastScreenshot
     // Glint Cloud
-    case uploadLastCapture
+    case uploadLastCapture, openCloudLibrary
 
     var id: String { rawValue }
 
@@ -59,6 +59,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .annotateClipboard: "Open From Clipboard"
         case .annotateLastScreenshot: "Annotate Last Screenshot"
         case .uploadLastCapture: "Upload Last Capture to Glint Cloud"
+        case .openCloudLibrary: "Open Glint Cloud Library"
         }
     }
 
@@ -107,6 +108,6 @@ struct ShortcutSection: Identifiable {
               groups: [[.pinImage, .togglePins, .closeAllPins, .pinLastScreenshot]]),
         .init(title: "Annotate", symbol: "square.and.pencil",
               groups: [[.annotateFile, .annotateClipboard, .annotateLastScreenshot]]),
-        .init(title: "Glint Cloud", symbol: "cloud.fill", groups: [[.uploadLastCapture]]),
+        .init(title: "Glint Cloud", symbol: "cloud.fill", groups: [[.uploadLastCapture, .openCloudLibrary]]),
     ]
 }

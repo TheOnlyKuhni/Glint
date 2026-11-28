@@ -105,6 +105,7 @@ export async function accountAPI(request: Request, account: Account, env: Env, u
   const method = request.method;
   if (method === "GET" && path === "/v1/account") return describe(account, env);
   if (method === "POST" && path === "/v1/account/pairing") return createPairing(account, env, url.origin);
+  if (method === "POST" && path === "/v1/account/web-login") return createWebLogin(account, env, url.origin);
   if (method === "POST" && path === "/v1/account/recovery-key") return createRecoveryKey(account, env);
   if (method === "POST" && path === "/v1/account/join") return join(request, account, env);
   const removal = path.match(/^\/v1\/account\/devices\/([A-Za-z0-9]{12})$/);
@@ -139,6 +140,17 @@ async function createPairing(account: Account, env: Env, origin: string): Promis
     env.DB.prepare("INSERT INTO pairings (code, account_id, expires_at) VALUES (?, ?, ?)").bind(code, account.id, expires),
   ]);
   return json({ code: formatCode(code), url: `${origin}/pair/${code}`, expiresAt: iso(expires) }, 201);
+}
+
+/**
+ * "Open Library" in Glint: a link that signs this Mac's browser in with one click. It's opened by Glint directly (never
+ * shown or sent anywhere), works once and only for two minutes.
+ */
+async function createWebLogin(account: Account, env: Env, origin: string): Promise<Response> {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const code = Array.from(bytes, (b) => codeAlphabet[b % codeAlphabet.length]).join("");
+  await env.DB.prepare("INSERT INTO pairings (code, account_id, expires_at) VALUES (?, ?, ?)").bind(code, account.id, now() + 120).run();
+  return json({ url: `${origin}/signin/${code}` }, 201);
 }
 
 /** A new recovery key; the old one stops working. Only its hash is kept, so it's shown once. */
@@ -237,6 +249,18 @@ export async function webRoutes(request: Request, env: Env, url: URL): Promise<R
       await recordFailure(request, env);
       return html(pairPage(code, "That code isn't valid. Codes work for 10 minutes and only once: make a new one in Glint."), 400);
     }
+    return signIn(request, env, accountID);
+  }
+
+  // Glint's "Open Library": a browser that's already signed in to this account just opens the library (no second
+  // device); otherwise it's signed in. One that was signed in to another account switches.
+  const webLogin = path.match(/^\/signin\/([A-Z0-9]{32})$/);
+  if (webLogin && method === "GET") {
+    const accountID = await redeemPairing(env, webLogin[1]);
+    if (!accountID) return redirect("/library");
+    const current = await authenticateBrowser(request, env);
+    if (current?.id === accountID) return redirect("/library");
+    if (current) await deleteDevice(env, current.id, current.device_id);
     return signIn(request, env, accountID);
   }
 

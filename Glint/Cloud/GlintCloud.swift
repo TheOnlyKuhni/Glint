@@ -157,6 +157,13 @@ enum GlintCloud {
         try decode(Pairing.self, from: await send(path: "v1/account/pairing", method: "POST"))
     }
 
+    /// A one-click link that signs this Mac's browser in to the web library (two minutes, once). A browser that's
+    /// already signed in just opens the library.
+    static func libraryLink() async throws -> URL {
+        struct Link: Decodable { let url: URL }
+        return try decode(Link.self, from: await send(path: "v1/account/web-login", method: "POST")).url
+    }
+
     /// A new recovery key; the previous one stops working. The service only keeps its hash.
     static func createRecoveryKey() async throws -> String {
         struct Key: Decodable { let key: String }
