@@ -561,9 +561,9 @@ final class QuickAccessManager {
             guard self.entries.contains(where: { $0 === entry }), window.isVisible else { return }
             if window.attachedSheet != nil {
                 // The video editor asks in a sheet: Cancel there keeps the editor (and the card).
-                var token: NSObjectProtocol?
-                token = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { _ in
-                    if let token { NotificationCenter.default.removeObserver(token) }
+                let observer = OneShotObserver()
+                observer.token = NotificationCenter.default.addObserver(forName: NSWindow.didEndSheetNotification, object: window, queue: .main) { _ in
+                    observer.remove()
                     DispatchQueue.main.async { if window.isVisible { self.unpark(entry) } }
                 }
             } else {

@@ -190,9 +190,10 @@ enum DebugHooks {
         case "debug-state":
             glintLog((window.windowController as? VideoEditorWindowController)?.debugState ?? "no video editor")
         case "debug-move":
+            // A mouse move at x, y, through the window (as the pointer moving would).
             mouse(.mouseMoved, point("x", "y"), mods, 0, window)
-        case "debug-scroll":
-            // A horizontal scroll of `dx` points at x, y (scrolls the History row).
+        case "debug-wheel":
+            // A horizontal scroll-wheel event of `dx` points at x, y, through the window (scrolls the History row).
             let p = point("x", "y"), dx = Int32(query["dx"] ?? "") ?? -200
             if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0) {
                 cg.location = CGPoint(x: window.frame.minX + p.x, y: (NSScreen.screens.first?.frame.height ?? 0) - window.frame.minY - p.y)
@@ -228,14 +229,6 @@ enum DebugHooks {
                 mouse(right ? .rightMouseDown : .leftMouseDown, p, mods, n, window, queued: query["queue"] == "1")
                 mouse(right ? .rightMouseUp : .leftMouseUp, p, mods, n, window, queued: query["queue"] == "1")
             }
-        case "debug-move":
-            let p = point("x", "y")
-            if let e = NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
-                                          windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0),
-               let view = window.contentView?.hitTest(window.contentView!.convert(p, from: nil)) {
-                view.mouseMoved(with: e)
-                glintLog("debug-move: \(type(of: view))")
-            } else { glintLog("debug-move: no view") }
         case "debug-scroll":
             // Scrolls the scroll view under x,y by dy points (down is positive).
             let p = point("x", "y")
