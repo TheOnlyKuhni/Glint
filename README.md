@@ -360,12 +360,11 @@ them off:
 3. Uncheck these:
    - **Save picture of screen as a file** (⇧⌘3)
    - **Save picture of selected area as a file** (⇧⌘4)
-   - **Copy picture of selected area to the clipboard** (⌃⇧⌘4)
    - **Screenshot and recording options** (⇧⌘5)
 4. Click **Done**. The change works right away.
 
-**Copy picture of screen to the clipboard** (⌃⇧⌘3) has no Glint default, so you can leave it on. Glint's
-**Settings → Shortcuts** shows a warning while any of the others is still on.
+The two **Copy picture… to the clipboard** shortcuts (⌃⇧⌘3, ⌃⇧⌘4) have no Glint default, so you can leave them on.
+Glint's **Settings → Shortcuts** shows a warning while one of Apple's shortcuts takes keys Glint uses.
 
 If you'd rather keep Apple's shortcuts, give Glint different ones in **Settings → Shortcuts**. Every shortcut can be
 changed there.

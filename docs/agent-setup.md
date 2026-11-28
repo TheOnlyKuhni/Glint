@@ -122,10 +122,10 @@ after logging out, and a mistake can break other shortcuts.
    `open "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"`
 2. Click **Keyboard Shortcuts…**.
 3. Choose **Screenshots** on the left.
-4. Uncheck the shortcuts above. ⌃⇧⌘3 has no Glint default, so it can stay on.
+4. Uncheck ⇧⌘3, ⇧⌘4 and ⇧⌘5. ⌃⇧⌘3 and ⌃⇧⌘4 have no Glint default, so they can stay on.
 5. Click **Done**.
 
-Glint's **Settings → Shortcuts** shows a warning while any of them is still on. If the user would rather keep
+Glint's **Settings → Shortcuts** shows a warning while one of them still takes keys Glint uses. If the user would rather keep
 Apple's, they can give Glint other shortcuts there instead.
 
 ### 7. Basic setup
@@ -175,7 +175,10 @@ Then ask the user to press ⇧⌘4 and drag over an area, to check the shortcut.
 Tell the user briefly:
 
 - Glint is in the menu bar; its menu has every capture type, the Capture History and Settings.
-- ⇧⌘4 captures an area (Space switches to a window), ⇧⌘3 the full screen, ⇧⌘5 opens All-In-One.
+- ⇧⌘4 captures an area (Space switches to a window), ⇧⌘3 the full screen, ⇧⌘5 opens All-In-One, ⌃⌥⌘H the Capture
+  History.
+- Glint reads the text in every screenshot: typing in the Capture History finds captures by their text, and in the
+  editor the Select tool selects text to copy (⌘C).
 - Quick Access cards can be dragged into any app. Pull a card down, swipe down with two fingers, or click the bar
   above them to tuck them away; pull a card toward the screen edge to close it.
 - Questions and ideas go to [Discussions](https://github.com/TheOnlyKuhni/Glint/discussions), bugs to
