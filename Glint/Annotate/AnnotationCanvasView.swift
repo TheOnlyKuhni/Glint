@@ -191,6 +191,29 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     func drawOverlay(in ctx: CGContext) {
         makeRenderer().draw(doc.annotations, in: ctx, editingTextID: doc.editingTextID, parts: .overlay)
         if let selected = doc.selected, doc.editingTextID == nil { drawSelection(for: selected, ctx: ctx) }
+        if let guide = axisGuide { drawAxisGuide(through: guide.origin, horizontal: guide.horizontal, ctx: ctx) }
+    }
+
+    /// ⇧-moving: a line along the locked axis through the object's starting center, with a mark at that center.
+    private func drawAxisGuide(through c: CGPoint, horizontal: Bool, ctx: CGContext) {
+        let m = magnification, span = bounds
+        ctx.saveGState()
+        ctx.setStrokeColor(NSColor.systemPink.cgColor)
+        ctx.setLineWidth(1 / m)
+        ctx.setLineDash(phase: 0, lengths: [4 / m, 3 / m])
+        if horizontal {
+            ctx.move(to: CGPoint(x: span.minX, y: c.y)); ctx.addLine(to: CGPoint(x: span.maxX, y: c.y))
+        } else {
+            ctx.move(to: CGPoint(x: c.x, y: span.minY)); ctx.addLine(to: CGPoint(x: c.x, y: span.maxY))
+        }
+        ctx.strokePath()
+        ctx.setLineDash(phase: 0, lengths: [])
+        let r = 4 / m
+        ctx.move(to: CGPoint(x: c.x - r, y: c.y - r)); ctx.addLine(to: CGPoint(x: c.x + r, y: c.y + r))
+        ctx.move(to: CGPoint(x: c.x - r, y: c.y + r)); ctx.addLine(to: CGPoint(x: c.x + r, y: c.y - r))
+        ctx.setLineWidth(1.5 / m)
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 
     /// Positions the screenshot layer and its corner mask for the current layout.
@@ -628,9 +651,15 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                 let center = CGPoint(x: box.midX - moveApplied.dx + d.dx, y: box.midY - moveApplied.dy + d.dy)
                 if abs(center.x - target.x) < abs(center.y - target.y) { d.dx += target.x - center.x } else { d.dy += target.y - center.y }
             } else if shift, alignTarget == nil {
-                // Moving: only along the axis it moved most.
-                if abs(d.dx) > abs(d.dy) { d.dy = 0 } else { d.dx = 0 }
+                // Moving: only along the axis it moved most, with a guide through where it started.
+                let horizontal = abs(d.dx) > abs(d.dy)
+                if horizontal { d.dy = 0 } else { d.dx = 0 }
+                if let a = doc.annotations.first(where: { $0.id == id }) {
+                    let box = bounds(of: a)
+                    axisGuide = (CGPoint(x: box.midX - moveApplied.dx, y: box.midY - moveApplied.dy), horizontal)
+                }
             }
+            if !shift || alignTarget != nil { axisGuide = nil }
             let step = CGVector(dx: d.dx - moveApplied.dx, dy: d.dy - moveApplied.dy)
             moveApplied = d
             let part = movingPart
@@ -718,6 +747,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         if let id = placedID { if selectPlaced { doc.selectedID = id } else { doc.placedID = id } }
         placedID = nil
         alignTarget = nil
+        axisGuide = nil
         if case .resizing(let id, _) = dragState { normalize(id) }
         movingPart = nil
         dragState = .none
@@ -735,6 +765,10 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     private var moveApplied: CGVector = .zero
     /// Placing a counter or emoji: the center of the previous one (⇧ lines up with it).
     private var alignTarget: CGPoint?
+    /// ⇧-moving: the object's center when the drag started and the axis it's locked to (drawn as a guide).
+    private var axisGuide: (origin: CGPoint, horizontal: Bool)? {
+        didSet { if oldValue == nil && axisGuide == nil { return }; overlay.needsDisplay = true }
+    }
     /// The counter or emoji being placed, and the text just placed (selected afterwards only with the setting on).
     private var placedID: UUID?
     private var placedTextID: UUID?
