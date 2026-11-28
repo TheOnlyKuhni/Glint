@@ -25,7 +25,7 @@ const style = `
   footer { padding: 14px 16px; text-align: center; color: var(--dim); font-size: 12px; }
   footer a, .prose a, .card a { color: var(--dim); }
   .choice { display: block; padding: 4px 0; color: var(--text); }
-  textarea, input[type=email] { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+  textarea, input[type=email], .card input[type=password] { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
                                 background: var(--box); color: var(--text); font: inherit; }
   button { padding: 7px 16px; border: 0; border-radius: 999px; background: var(--accent); color: #fff; font: inherit;
            font-weight: 600; cursor: pointer; }
@@ -41,6 +41,13 @@ const style = `
   .tile .title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
   .tile .sub { font-size: 12px; color: var(--dim); }
   .tile .actions { display: flex; gap: 6px; padding: 0 10px 10px; }
+  .access { margin-top: 6px; font-size: 12px; }
+  .access summary { cursor: pointer; color: var(--dim); }
+  .access form { margin-top: 6px; }
+  .access .choice { padding: 2px 0; font-size: 12px; }
+  .access input[type=password] { width: 100%; margin-top: 4px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line);
+                                 background: var(--bg); color: var(--text); font: inherit; }
+  .access p { margin: 6px 0 0; }
   .small { padding: 3px 10px; font-size: 12px; background: #2f2f2f; color: var(--text); }
   .danger { background: #3a2222; color: #ff8a80; }
   .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 6px 0 4px; }
@@ -79,7 +86,7 @@ ${body}
 }
 
 /** The share page: the capture, its name and size, Download and Report. */
-export function sharePage(row: Upload, origin: string): string {
+export function sharePage(row: Upload, origin: string, isPublic: boolean): string {
   const ext = row.name.split(".").pop()!.toLowerCase();
   const fileURL = `${origin}/${row.id}.${ext}`;
   const isVideo = row.content_type.startsWith("video/");
@@ -94,7 +101,8 @@ export function sharePage(row: Upload, origin: string): string {
 
   const report = ` · <a href="/${row.id}/report" title="Report this file">Report</a>`;
 
-  const og = [
+  // Link previews (Slack, iMessage…) only for public files: they'd show a private file to whoever sees the preview.
+  const og = !isPublic ? '<meta name="robots" content="noindex, nofollow">' : [
     `<meta property="og:title" content="${escape(row.name)}">`,
     `<meta property="og:site_name" content="Glint">`,
     `<meta property="og:url" content="${origin}/${row.id}">`,
@@ -107,7 +115,7 @@ export function sharePage(row: Upload, origin: string): string {
 <header>
   <div class="grow">
     <div class="name">${escape(row.name)}</div>
-    <div class="meta">${megabytes(row.size)} · expires in ${days} day${days === 1 ? "" : "s"}${report}</div>
+    <div class="meta">${isPublic ? "" : "🔒 Not public · "}${megabytes(row.size)} · expires in ${days} day${days === 1 ? "" : "s"}${report}</div>
   </div>
   <a class="button" href="${fileURL}?download">Download</a>
 </header>
@@ -162,32 +170,55 @@ export function homePage(): string {
 }
 
 /** "Add a Device": the QR code's page. The button (a POST) adds this browser, so link previews don't use the code. */
-export function pairPage(code: string, problem = ""): string {
+export function pairPage(code: string, problem = "", next = "/library"): string {
   return page("Add this device", `
 <main><div class="card">
   <h1>Add this device</h1>
   <p>This browser will show your Glint Cloud library. Make a code in Glint on your Mac: Settings › Cloud › Add a Device.</p>
   ${problem ? `<p class="problem">${escape(problem)}</p>` : ""}
   <form method="post" action="/pair">
+    <input type="hidden" name="next" value="${escape(next)}">
     <p><input class="code" name="code" value="${escape(code)}" placeholder="ABCD-EFGH" maxlength="9" autocomplete="one-time-code" autocapitalize="characters" required></p>
     <p><button type="submit">Add This Device</button></p>
   </form>
 </div></main>`);
 }
 
+/** A file that isn't public, for someone who can't see it (yet). */
+export function lockedPage(id: string, visibility: string, problem = ""): string {
+  const signIn = `<p class="hint">Is it yours? <a href="/login?next=/${id}">Sign in to your library</a>.</p>`;
+  const body = visibility === "password" ? `
+  <h1>🔒 This file needs a password</h1>
+  <p>Ask the person who shared it for the password.</p>
+  ${problem ? `<p class="problem">${escape(problem)}</p>` : ""}
+  <form method="post" action="/${id}/unlock">
+    <p><input type="password" name="password" autocomplete="off" autofocus required></p>
+    <p><button type="submit">Open</button></p>
+  </form>
+  ${signIn}` : visibility === "invite" ? `
+  <h1>🔒 Shared with invited people</h1>
+  <p>${escape(problem || "Open the invite link you were sent. Each invite link works in one browser.")}</p>
+  ${signIn}` : `
+  <h1>🔒 This file is private</h1>
+  <p>Only the person who uploaded it can see it.</p>
+  ${signIn}`;
+  return page("Not public", `<main><div class="card">${body}</div></main>`);
+}
+
 /** Signing in again: a passkey, or the recovery key, or a new code from Glint. */
-export function loginPage(problem = ""): string {
+export function loginPage(problem = "", next = "/library"): string {
   return page("Sign in to Glint Cloud", `
 <main><div class="card">
   <h1>Your Glint Cloud library</h1>
   <p>Sign in with a passkey you added before, or add this device with a code from Glint on your Mac.</p>
   ${problem ? `<p class="problem">${escape(problem)}</p>` : ""}
-  <p><button data-action="passkey-login">Sign In With a Passkey</button></p>
+  <p><button data-action="passkey-login" data-next="${escape(next)}">Sign In With a Passkey</button></p>
   <p id="passkey-status" class="problem"></p>
-  <p><a href="/pair">Add this device with a code</a></p>
+  <p><a href="/pair?next=${encodeURIComponent(next)}">Add this device with a code</a></p>
   <details>
     <summary>Use your recovery key</summary>
     <form method="post" action="/login/recover">
+      <input type="hidden" name="next" value="${escape(next)}">
       <p><input class="code" name="key" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" required></p>
       <p><button type="submit">Sign In</button></p>
     </form>
@@ -196,10 +227,11 @@ export function loginPage(problem = ""): string {
 }
 
 interface LibraryData {
+  problem: string;
   origin: string;
   used: number;
   quota: number;
-  uploads: Upload[];
+  uploads: (Upload & { visibility: string })[];
   devices: { id: string; kind: string; name: string; created_at: number; last_seen: number; current: boolean }[];
   passkeys: { id: string; name: string; created_at: number; last_used: number | null }[];
 }
@@ -212,10 +244,23 @@ export function libraryPage(data: LibraryData): string {
     const file = `/${u.id}.${ext}`;
     const isVideo = u.content_type.startsWith("video/");
     const days = Math.max(1, Math.ceil((u.expires_at - Date.now() / 1000) / 86_400));
-    return `<div class="tile">
+    const label = visibilityLabels[u.visibility] ?? visibilityLabels.public;
+    const choice = (value: string, text: string) =>
+      `<label class="choice"><input type="radio" name="visibility" value="${value}"${u.visibility === value ? " checked" : ""}> ${text}</label>`;
+    return `<div class="tile" id="u-${u.id}">
   <a class="thumb" href="/${u.id}">${isVideo ? '<div class="video">▶︎ Video</div>' : `<img src="${file}" alt="" loading="lazy">`}</a>
   <div class="info"><div class="title" title="${escape(u.name)}">${escape(u.name)}</div>
-  <div class="sub">${megabytes(u.size)} · ${u.views} view${u.views === 1 ? "" : "s"} · ${days} day${days === 1 ? "" : "s"} left</div></div>
+  <div class="sub">${megabytes(u.size)} · ${u.views} view${u.views === 1 ? "" : "s"} · ${days} day${days === 1 ? "" : "s"} left</div>
+  <details class="access"><summary>${label}</summary>
+    <form method="post" action="/library/access/${u.id}">
+      ${choice("public", "Anyone with the link")}
+      ${choice("private", "Only me")}
+      ${choice("password", "People with a password")}
+      <input type="password" name="password" placeholder="${u.visibility === "password" ? "New password (optional)" : "Password"}" autocomplete="new-password">
+      ${u.visibility === "invite" ? choice("invite", "Invited people (manage invites in Glint)") : ""}
+      <p><button class="small" type="submit">Save</button></p>
+    </form>
+  </details></div>
   <div class="actions">
     <button class="small" data-copy="${data.origin}/${u.id}">Copy Link</button>
     <form method="post" action="/library/delete/${u.id}" data-confirm="Delete ${escape(u.name)}? Its link stops working for everyone.">
@@ -241,6 +286,7 @@ export function libraryPage(data: LibraryData): string {
   return page("Glint Cloud library", `
 <div class="prose wide">
   <h1>Your library <span class="beta">Beta</span></h1>
+  ${data.problem ? `<p class="problem">${escape(data.problem)}</p>` : ""}
   <div class="bar"><div style="width:${percent}%"></div></div>
   <p class="hint">${megabytes(data.used)} of ${megabytes(data.quota)} used · ${data.uploads.length} upload${data.uploads.length === 1 ? "" : "s"}</p>
   ${data.uploads.length ? `<div class="grid">${tiles}</div>` : "<p>Nothing uploaded yet. Upload from Glint with the cloud button on a Quick Access card.</p>"}
@@ -257,6 +303,14 @@ export function libraryPage(data: LibraryData): string {
   <form method="post" action="/logout" data-confirm="Sign out of Glint Cloud on this device?"><p><button class="small" type="submit">Sign Out</button></p></form>
 </div>`, "", true);
 }
+
+/** How each "who can see" setting reads in the library. */
+const visibilityLabels: Record<string, string> = {
+  public: "🌐 Anyone with the link",
+  private: "🔒 Only me",
+  password: "🔑 Password",
+  invite: "✉️ Invited people",
+};
 
 function date(seconds: number): string {
   return new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -293,7 +347,7 @@ async function addPasskey() {
   location.reload();
 }
 
-async function signInWithPasskey() {
+async function signInWithPasskey(next) {
   const { challengeID, options } = await post("/webauthn/login/options");
   const publicKey = { ...options, challenge: toBuffer(options.challenge),
     allowCredentials: (options.allowCredentials || []).map((c) => ({ ...c, id: toBuffer(c.id) })) };
@@ -302,7 +356,7 @@ async function signInWithPasskey() {
   await post("/webauthn/login/verify", { challengeID, response: credentialJSON(credential, {
     clientDataJSON: toBase64URL(r.clientDataJSON), authenticatorData: toBase64URL(r.authenticatorData),
     signature: toBase64URL(r.signature), userHandle: r.userHandle ? toBase64URL(r.userHandle) : undefined }) });
-  location.href = "/library";
+  location.href = next;
 }
 
 document.addEventListener("click", async (event) => {
@@ -319,7 +373,7 @@ document.addEventListener("click", async (event) => {
   status("");
   try {
     if (button.dataset.action === "passkey-add") await addPasskey();
-    if (button.dataset.action === "passkey-login") await signInWithPasskey();
+    if (button.dataset.action === "passkey-login") await signInWithPasskey(button.dataset.next || "/library");
   } catch (error) {
     if (error && error.name === "NotAllowedError") return; // cancelled
     status(error.message || String(error));

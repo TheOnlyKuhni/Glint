@@ -567,7 +567,11 @@ struct HistoryItem: View {
             Divider()
             if let link = cloudLink {
                 Button("Copy Link") { CloudShare.shared.copy(link) }
-                Button("Open Link") { NSWorkspace.shared.open(link.url) }
+                Button("Open Link") { CloudShare.openOwned(uploadID: link.id, fallback: link.url) }
+                Button("Who Can See...") {
+                    CaptureHistory.shared.close()
+                    CloudAccessWindow.show(uploadID: link.id, name: link.name ?? entry.fileURL.lastPathComponent)
+                }
                 Button("Delete Upload...") { CloudShare.shared.deleteUpload(of: entry.fileURL) }
             } else {
                 Button("Upload to Glint Cloud") { CloudShare.shared.share(entry.fileURL) }

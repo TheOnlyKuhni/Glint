@@ -6,6 +6,7 @@
 // The service never leaves Cloudflare's free tier: Workers and D1 stop at their free limits on their own, and R2 (the
 // only part that would bill) is capped here: total storage, and R2 writes and reads per calendar month.
 
+import { accessAPI, accessOf, canView, claimInvite, forgetAccess, locked, setAccess, unlock } from "./access";
 import { accountAPI, authenticateMac, webRoutes } from "./accounts";
 import { appScript, homePage, messagePage, reportPage, reportReasons, sharePage, termsPage } from "./pages";
 import { clean, cleanName, decodeURIComponentSafe, html, int, json, megabytes, now, randomString, sha256 } from "./util";
@@ -90,7 +91,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (method === "POST" && path === "/v1/register") return register(request, env);
     const install = await authenticateMac(request, env);
     if (!install) return json({ error: "unauthorized", message: "This Mac isn't registered with Glint Cloud." }, 401);
-    const account = await accountAPI(request, install, env, url);
+    const account = await accountAPI(request, install, env, url) ?? await accessAPI(request, install, env, url);
     if (account) return account;
     if (method === "GET" && path === "/v1/usage") return usage(install, env);
     if (method === "POST" && path === "/v1/uploads") return upload(request, install, env, url.origin);
@@ -107,6 +108,16 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   const reportMatch = path.match(/^\/([A-Za-z0-9]{10})\/report$/);
   if (reportMatch && (method === "GET" || method === "POST")) return report(request, reportMatch[1], env, url.origin);
+
+  // Password form and invite links of files that aren't public.
+  const gate = path.match(/^\/([A-Za-z0-9]{10})\/(unlock|invite\/([A-Za-z0-9]{24}))$/);
+  if (gate) {
+    const row = await liveUpload(env, gate[1]);
+    if (!row) return html(messagePage("Link expired", "This file was deleted or has expired."), 410);
+    if (gate[2] === "unlock" && method === "POST") return unlock(request, env, row, await accessOf(env, row.id));
+    if (gate[3] && method === "GET") return claimInvite(request, env, row, gate[3]);
+    return new Response("Method not allowed", { status: 405 });
+  }
 
   const web = await webRoutes(request, env, url);
   if (web) return web;
@@ -126,11 +137,22 @@ async function route(request: Request, env: Env): Promise<Response> {
     return html(messagePage("Link expired", "This file was deleted or has expired."), 410);
   }
   if (row.blocked) return html(messagePage("Removed", "This file was removed for violating the Glint Cloud terms."), 451);
-  if (ext) return serveFile(request, row, env, url.searchParams.has("download"));
+  const access = await accessOf(env, id);
+  if (!(await canView(request, env, row, access))) {
+    return ext ? new Response("This file isn't public.", { status: 403, headers: { "Cache-Control": "no-store" } }) : locked(row, access);
+  }
+  const isPublic = access.visibility === "public";
+  if (ext) return serveFile(request, row, env, url.searchParams.has("download"), isPublic);
   if (method === "GET") {
     await env.DB.prepare("UPDATE uploads SET views = views + 1 WHERE id = ?").bind(id).run();
   }
-  return html(sharePage(row, url.origin), 200, { "Cache-Control": "no-store" });
+  return html(sharePage(row, url.origin, isPublic), 200, { "Cache-Control": "no-store" });
+}
+
+/** An upload that can still be seen (not expired, not taken down). */
+async function liveUpload(env: Env, id: string): Promise<Upload | null> {
+  const row = await env.DB.prepare("SELECT * FROM uploads WHERE id = ?").bind(id).first<Upload>();
+  return row && !row.blocked && row.expires_at > now() ? row : null;
 }
 
 // MARK: App API
@@ -169,7 +191,7 @@ async function usage(install: Install, env: Env): Promise<Response> {
 
 /**
  * Stores the request body. Headers: `Content-Length` (required), `X-Glint-Filename` (percent-encoded file name; its
- * extension picks the type), `X-Glint-Scale` (optional: 2 for a Retina screenshot). The quota is reserved before the file is written and given back if writing fails.
+ * extension picks the type), `X-Glint-Scale` (optional: 2 for a Retina screenshot), `X-Glint-Visibility` (optional: "private"). The quota is reserved before the file is written and given back if writing fails.
  */
 async function upload(request: Request, install: Install, env: Env, origin: string): Promise<Response> {
   if (env.UPLOADS_ENABLED !== "true") {
@@ -240,8 +262,13 @@ async function upload(request: Request, install: Install, env: Env, origin: stri
     return json({ error: "upload_failed", message: "The upload didn't finish. Please try again." }, 500);
   }
 
+  // "Only me" as the default for new uploads (Glint's setting), sent as X-Glint-Visibility.
+  const visibility = request.headers.get("X-Glint-Visibility");
+  if (visibility === "private") await setAccess(env, id, "private");
+
   return json({
     id,
+    visibility: visibility === "private" ? "private" : "public",
     url: `${origin}/${id}`,
     fileURL: `${origin}/${id}.${ext}`,
     expiresAt: new Date(expires * 1000).toISOString(),
@@ -296,8 +323,10 @@ async function notify(env: Env, title: string, text: string, extra: { priority?:
 /** This Mac's uploads, newest first (Settings › Cloud › Uploads). */
 async function listUploads(install: Install, env: Env, origin: string): Promise<Response> {
   const { results } = await env.DB.prepare(
-    "SELECT id, name, size, created_at, expires_at, views FROM uploads WHERE install_id = ? AND blocked = 0 ORDER BY created_at DESC LIMIT 500",
-  ).bind(install.id).all<Pick<Upload, "id" | "name" | "size" | "created_at" | "expires_at" | "views">>();
+    `SELECT u.id, u.name, u.size, u.created_at, u.expires_at, u.views, COALESCE(a.visibility, 'public') AS visibility
+     FROM uploads u LEFT JOIN upload_access a ON a.upload_id = u.id
+     WHERE u.install_id = ? AND u.blocked = 0 ORDER BY u.created_at DESC LIMIT 500`,
+  ).bind(install.id).all<Pick<Upload, "id" | "name" | "size" | "created_at" | "expires_at" | "views"> & { visibility: string }>();
   return json({
     uploads: results.map((r) => ({
       id: r.id,
@@ -308,6 +337,7 @@ async function listUploads(install: Install, env: Env, origin: string): Promise<
       createdAt: new Date(r.created_at * 1000).toISOString(),
       expiresAt: new Date(r.expires_at * 1000).toISOString(),
       views: r.views,
+      visibility: r.visibility,
     })),
   });
 }
@@ -323,6 +353,8 @@ async function report(request: Request, id: string, env: Env, origin: string): P
   if (!row || row.blocked || row.expires_at <= now()) {
     return html(messagePage("Nothing to report", "This file was already removed or has expired."), 410);
   }
+  const access = await accessOf(env, id);
+  if (!(await canView(request, env, row, access))) return locked(row, access);
   if (request.method === "GET") return html(reportPage(row, origin));
 
   const form = await request.formData().catch(() => null);
@@ -398,13 +430,14 @@ async function deleteAll(install: Install, env: Env): Promise<Response> {
 // MARK: Serving files
 
 /** The file itself, with range requests (video seeking) and conditional requests. */
-async function serveFile(request: Request, row: Upload, env: Env, download: boolean): Promise<Response> {
+async function serveFile(request: Request, row: Upload, env: Env, download: boolean, isPublic: boolean): Promise<Response> {
   if ((await meter(env, "reads")) > int(env.MONTHLY_READS_LIMIT)) {
     return new Response("Glint Cloud reached its limit for this month. This file can be seen again on the 1st.", { status: 503 });
   }
   const headers = new Headers({
     "Accept-Ranges": "bytes",
-    "Cache-Control": "public, max-age=600",
+    // Files that aren't public are never kept by shared caches.
+    "Cache-Control": isPublic ? "public, max-age=600" : "private, no-store",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; sandbox",
     "Content-Disposition": `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
@@ -457,6 +490,7 @@ async function remove(env: Env, rows: Pick<Upload, "id" | "install_id" | "size">
   await env.DB.batch(rows.flatMap((r) => [
     env.DB.prepare("DELETE FROM uploads WHERE id = ?").bind(r.id),
     env.DB.prepare("UPDATE installs SET used_bytes = MAX(0, used_bytes - ?) WHERE id = ?").bind(r.size, r.install_id),
+    ...forgetAccess(env, r.id),
   ]));
 }
 

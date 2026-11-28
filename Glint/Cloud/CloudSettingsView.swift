@@ -16,6 +16,7 @@ struct CloudSettingsView: View {
     @State private var localFiles: [String: URL] = [:]
     @State private var pendingDelete: GlintCloud.RemoteUpload?
     @AppStorage(Prefs.cloudCopyFormat) private var copyFormat
+    @AppStorage(Prefs.cloudDefaultVisibility) private var defaultVisibility
 
     var body: some View {
         Form {
@@ -32,6 +33,13 @@ struct CloudSettingsView: View {
             }
 
             Section("Sharing") {
+                Picker(selection: $defaultVisibility) {
+                    Text(CloudVisibility.everyone.title).tag(CloudVisibility.everyone)
+                    Text(CloudVisibility.onlyMe.title).tag(CloudVisibility.onlyMe)
+                } label: {
+                    Text("New uploads can be seen by")
+                    Text("Change it for one upload with its lock button below, or Who Can See… in Capture History.")
+                }
                 Picker(selection: $copyFormat) {
                     ForEach(CloudCopyFormat.allCases) { Text($0.title).tag($0) }
                 } label: {
@@ -85,6 +93,7 @@ struct CloudSettingsView: View {
         }
         .formStyle(.grouped)
         .task { await refresh() }
+        .onChange(of: CloudShare.shared.accessVersion) { Task { await refresh() } }
         .sheet(isPresented: $requestingSpace) {
             RequestSpaceSheet { Task { await refresh() } }
         }
@@ -212,7 +221,11 @@ private struct UploadRow: View {
                 Toast.show(title: "Copied", detail: text)
             } label: { Image(systemName: "doc.on.doc") }
                 .help("Copy the link")
-            Button { NSWorkspace.shared.open(upload.url) } label: { Image(systemName: "safari") }
+            Button { CloudAccessWindow.show(uploadID: upload.id, name: upload.name) } label: { Image(systemName: upload.visibility.symbol) }
+                .help("Who can see it: \(upload.visibility.title)")
+            Button {
+                if upload.visibility == .everyone { NSWorkspace.shared.open(upload.url) } else { CloudShare.openOwned(uploadID: upload.id, fallback: upload.url) }
+            } label: { Image(systemName: "safari") }
                 .help("Open the share page")
             Button(action: onDelete) { Image(systemName: "trash") }
                 .help("Delete this upload")

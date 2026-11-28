@@ -52,6 +52,7 @@ enum GlintCloud {
         let createdAt: Date
         let expiresAt: Date
         let views: Int
+        let visibility: CloudVisibility
     }
 
     /// What the service said went wrong, in words for the user.
@@ -90,7 +91,8 @@ enum GlintCloud {
             }
         }
         let name = file.lastPathComponent.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "capture"
-        let headers = ["X-Glint-Filename": name, "X-Glint-Scale": String(scale(of: file))]
+        var headers = ["X-Glint-Filename": name, "X-Glint-Scale": String(scale(of: file))]
+        if Defaults[Prefs.cloudDefaultVisibility] == .onlyMe { headers["X-Glint-Visibility"] = "private" }
         let data = try await send(path: "v1/uploads", method: "POST", headers: headers, file: file, progress: progress)
         return try decode(Uploaded.self, from: data)
     }
@@ -158,10 +160,54 @@ enum GlintCloud {
     }
 
     /// A one-click link that signs this Mac's browser in to the web library (two minutes, once). A browser that's
-    /// already signed in just opens the library.
-    static func libraryLink() async throws -> URL {
+    /// already signed in just opens the library, or `uploadID`'s page (for files that aren't public).
+    static func libraryLink(uploadID: String? = nil) async throws -> URL {
         struct Link: Decodable { let url: URL }
-        return try decode(Link.self, from: await send(path: "v1/account/web-login", method: "POST")).url
+        let url = try decode(Link.self, from: await send(path: "v1/account/web-login", method: "POST")).url
+        guard let uploadID, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.queryItems = [URLQueryItem(name: "next", value: "/\(uploadID)")]
+        return parts.url ?? url
+    }
+
+    // MARK: Who can see
+
+    struct Invite: Decodable, Identifiable, Equatable {
+        let id: String
+        let label: String
+        let createdAt: Date
+        let claimedAt: Date?
+        let claimedBy: String?
+    }
+
+    struct Access: Decodable, Equatable {
+        let visibility: CloudVisibility
+        let hasPassword: Bool
+        let invites: [Invite]
+    }
+
+    static func access(uploadID: String) async throws -> Access {
+        try decode(Access.self, from: await send(path: "v1/uploads/\(uploadID)/access"))
+    }
+
+    /// `password` is needed when switching to `.password` without one set, and replaces the old one when given.
+    static func setAccess(uploadID: String, visibility: CloudVisibility, password: String? = nil) async throws -> Access {
+        var body = ["visibility": visibility.rawValue]
+        if let password, !password.isEmpty { body["password"] = password }
+        return try decode(Access.self, from: await send(path: "v1/uploads/\(uploadID)/access", method: "PUT",
+                                                       headers: ["Content-Type": "application/json"], body: JSONEncoder().encode(body)))
+    }
+
+    /// A new invite link: it works in the first browser that opens it. The service keeps only its hash, so this is the
+    /// only time it's shown.
+    static func createInvite(uploadID: String, label: String) async throws -> URL {
+        struct Created: Decodable { let url: URL }
+        let body = try JSONEncoder().encode(["label": label])
+        return try decode(Created.self, from: await send(path: "v1/uploads/\(uploadID)/invites", method: "POST",
+                                                         headers: ["Content-Type": "application/json"], body: body)).url
+    }
+
+    static func revokeInvite(uploadID: String, inviteID: String) async throws {
+        _ = try await send(path: "v1/uploads/\(uploadID)/invites/\(inviteID)", method: "DELETE")
     }
 
     /// A new recovery key; the previous one stops working. The service only keeps its hash.
