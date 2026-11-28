@@ -24,7 +24,7 @@ struct CloudAccountSections: View {
             }
             LabeledContent {
                 HStack {
-                    Button("Open Library") { Task { await openLibrary() } }.disabled(openingLibrary)
+                    Button("Open in Browser") { Task { await openLibrary() } }.disabled(openingLibrary)
                     Button("Add a Device…") { showingAddDevice = true }
                 }
             } label: {

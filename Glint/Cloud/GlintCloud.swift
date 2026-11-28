@@ -270,6 +270,27 @@ enum GlintCloud {
                                                            headers: ["Content-Type": "application/json"], body: body))
     }
 
+    /// The ids of a collection's files, in its order.
+    static func collectionUploadIDs(id: String) async throws -> [String] {
+        struct Detail: Decodable { let uploadIDs: [String] }
+        return try decode(Detail.self, from: await send(path: "v1/collections/\(id)")).uploadIDs
+    }
+
+    static func renameCollection(id: String, name: String) async throws {
+        let body = try JSONEncoder().encode(["name": name])
+        _ = try await send(path: "v1/collections/\(id)", method: "PUT", headers: ["Content-Type": "application/json"], body: body)
+    }
+
+    /// Takes a file out of a collection (the upload stays).
+    static func removeFromCollection(id: String, uploadID: String) async throws {
+        _ = try await send(path: "v1/collections/\(id)/items/\(uploadID)", method: "DELETE")
+    }
+
+    /// One of this account's files, whatever its access (for thumbnails).
+    static func fileData(uploadID: String) async throws -> Data {
+        try await send(path: "v1/uploads/\(uploadID)/file")
+    }
+
     /// Deletes the collection (its files stay).
     static func deleteCollection(id: String) async throws {
         _ = try await send(path: "v1/collections/\(id)", method: "DELETE")

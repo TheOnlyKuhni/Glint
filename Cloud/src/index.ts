@@ -92,6 +92,13 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (method === "POST" && path === "/v1/register") return register(request, env);
     const install = await authenticateMac(request, env);
     if (!install) return json({ error: "unauthorized", message: "This Mac isn't registered with Glint Cloud." }, 401);
+    // The file itself for its owner's Glint (thumbnails in the library window), whatever its access.
+    const own = path.match(/^\/v1\/uploads\/([A-Za-z0-9]{10})\/file$/);
+    if (own && (method === "GET" || method === "HEAD")) {
+      const row = await liveUpload(env, own[1]);
+      if (!row || row.install_id !== install.id) return json({ error: "not_found", message: "This upload doesn't exist any more." }, 404);
+      return serveFile(request, row, env, false, false);
+    }
     const account = await accountAPI(request, install, env, url) ?? await accessAPI(request, install, env, url)
       ?? await collectionAPI(request, install, env, url);
     if (account) return account;

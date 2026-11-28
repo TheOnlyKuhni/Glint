@@ -28,6 +28,9 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
   Collection); Settings › Cloud lists them. In the library, collections come first as cards with their facts (files,
   size, last update, views) and access menu; a collection's page has a back button, renaming in place with the pencil
   and Delete at the bottom; devices and passkeys moved to the library's Settings (menu at the top right)
+- Glint Cloud Library window (menu bar › Glint Cloud Library): all uploads and collections with thumbnails, search,
+  selection (⌘- and ⇧-click), who can see, Add to Collection, removing, renaming and deleting, dragging captures out,
+  storage and Open in Browser
 - Share pages have a Report form; reports reach the owner as a push notification with Take Down buttons
 - Capture History: drag a capture straight out into another app; ⌘-click marks several to drag (or restore with Return)
   at once
