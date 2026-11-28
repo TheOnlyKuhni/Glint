@@ -60,6 +60,9 @@ final class CaptureHistory {
 
     var isVisible: Bool { window != nil }
 
+    /// One of Glint's windows waiting hidden until the history closes.
+    func isHiding(_ window: NSWindow) -> Bool { parkedWindows.contains { $0 === window } }
+
     /// A window opened from the history (Who Can See, Add to Collection) shows above it and the history stays open;
     /// the history takes the keyboard back when that window closes.
     func hold(_ child: NSWindow?) {

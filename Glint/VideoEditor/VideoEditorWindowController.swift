@@ -104,7 +104,7 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
             let controller = VideoEditorWindowController(project: project, sourceFile: url)
             controller.onClose = onClose
             open.append(controller)
-            NSApp.setActivationPolicy(Defaults[Prefs.annotateShowDockIcon] ? .regular : .accessory)
+            DockPresence.windowWillOpen()
             NSApp.bringToFront()
             controller.window?.center()
             controller.showWindow(nil)
@@ -684,7 +684,6 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
         Self.open.removeAll { $0 === self }
         onClose?()
         onClose = nil
-        if Self.open.isEmpty, !AnnotateWindowController.hasOpenEditors { NSApp.setActivationPolicy(.accessory) }
     }
 }
 

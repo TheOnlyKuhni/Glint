@@ -139,7 +139,6 @@ struct AnnotateSettingsView: View {
     @AppStorage(Prefs.annotateShadow) private var shadow
     @AppStorage(Prefs.annotateExpandCanvas) private var expandCanvas
     @AppStorage(Prefs.annotateAlwaysOnTop) private var alwaysOnTop
-    @AppStorage(Prefs.annotateShowDockIcon) private var showDockIcon
     @AppStorage(Prefs.editorTabs) private var editorTabs
     @AppStorage("annotate.handDrawnTools") private var handDrawnTools = ""
 
@@ -169,7 +168,6 @@ struct AnnotateSettingsView: View {
             }
             Section("Window") {
                 Toggle("Always on top", isOn: $alwaysOnTop)
-                Toggle("Show Dock icon", isOn: $showDockIcon)
                 Picker(selection: $editorTabs) {
                     ForEach(EditorTabs.allCases) { Text($0.title).tag($0) }
                 } label: {
