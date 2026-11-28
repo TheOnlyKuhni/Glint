@@ -206,6 +206,7 @@ struct CameraLayoutInspector: View {
         VStack(alignment: .leading, spacing: 10) {
             let kinds = CameraLayout.Kind.allCases
             EditorPanelTitle(title: "Camera Action", subtitle: "What the camera does during this part of the video.")
+            InspectorHeader("Action")
             ChoiceButtons(titles: kinds.map(\.shortTitle), selected: kinds.firstIndex(of: layout.kind) ?? 0,
                           helps: ["The camera fills the whole video", "The camera gets its own size, shape and corner here",
                                   "The camera takes one side of the frame and the screen the rest", "No camera here"]) { i in edit { $0.kind = kinds[i] } }

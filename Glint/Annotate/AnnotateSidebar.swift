@@ -517,12 +517,14 @@ struct AnnotateOptionsPanel: View {
     }
 
     private var redactTextOnlySection: some View {
-        Toggle(isOn: Binding(get: { doc.redactTextOnly }, set: actions.setRedactTextOnly)) {
-            Text("Text only").font(.system(size: 13.5)).foregroundStyle(.white)
+        VStack(alignment: .leading, spacing: 10) {
+            InspectorHeader("Cover").padding(.top, 6)
+            Toggle(isOn: Binding(get: { doc.redactTextOnly }, set: actions.setRedactTextOnly)) {
+                Text("Text only").font(.system(size: 13.5)).foregroundStyle(.white)
+            }
+            .toggleStyle(.checkbox)
+            .help("Covers only the text found inside the box; the rest stays visible. With no text found, the whole box is covered.")
         }
-        .toggleStyle(.checkbox)
-        .padding(.top, 6)
-        .help("Covers only the text found inside the box; the rest stays visible. With no text found, the whole box is covered.")
     }
 
     private var amountSection: some View {
@@ -542,6 +544,7 @@ struct AnnotateOptionsPanel: View {
             StepSlider(value: inside, range: 0.5...2, step: 0.05, ticks: 7).help("Brighten or darken the spotlighted area (100% = unchanged)")
             InspectorHeader("Everything else", percent: rest, range: 0...1.5).padding(.top, 6)
             StepSlider(value: rest, range: 0...1.5, step: 0.05, ticks: 7).help("Brighten or darken the rest of the screenshot (100% = unchanged)")
+            InspectorHeader("Annotations").padding(.top, 6)
             Toggle(isOn: Binding(get: { doc.spotlightKeepsAnnotations }, set: actions.setSpotlightKeepsAnnotations)) {
                 Text("Exclude annotations").font(.system(size: 12.5)).foregroundStyle(.white)
             }
@@ -550,11 +553,11 @@ struct AnnotateOptionsPanel: View {
             let soft = Binding(get: { Double(doc.spotlightSoftness) }, set: { actions.setSpotlightSoftness(CGFloat($0)) })
             InspectorHeader("Soft edge", percent: soft, range: 0...1).padding(.top, 6)
             StepSlider(value: soft, range: 0...1, step: 0.05, ticks: 5).help("How gently the spotlight's edge fades into the rest (0% = a sharp edge)")
+            InspectorHeader("Border").padding(.top, 6)
             Toggle(isOn: Binding(get: { doc.spotlightBorder }, set: actions.setSpotlightBorder)) {
-                Text("Border").font(.system(size: 13.5)).foregroundStyle(.white)
+                Text("Show border").font(.system(size: 13.5)).foregroundStyle(.white)
             }
             .toggleStyle(BlueSwitch())
-            .padding(.top, 6)
             .help("A line around the spotlight, in the color below")
             // The border's color, right under its switch (a spotlight has no color otherwise).
             if doc.spotlightBorder { colorSection }
@@ -565,6 +568,7 @@ struct AnnotateOptionsPanel: View {
     private var handDrawnSection: some View {
         let on = doc.handDrawnTools.contains(tool)
         return VStack(alignment: .leading, spacing: 10) {
+            InspectorHeader("Look").padding(.top, 6)
             Toggle(isOn: Binding(get: { on }, set: { value in
                 let t = tool
                 actions.setHandDrawn { doc in if value { doc.handDrawnTools.insert(t) } else { doc.handDrawnTools.remove(t) } }
@@ -572,7 +576,6 @@ struct AnnotateOptionsPanel: View {
                 Text("Hand-drawn").font(.system(size: 13.5)).foregroundStyle(.white)
             }
             .toggleStyle(BlueSwitch())
-            .padding(.top, 6)
             .help("A sketched look, as if drawn with a pen")
             if on {
                 InspectorHeader("Roughness")
@@ -637,11 +640,11 @@ struct AnnotateOptionsPanel: View {
                     }
                 }
             }
+            InspectorHeader("Enlarged").padding(.top, 6)
             Toggle(isOn: Binding(get: { doc.magnifierIncludesAnnotations }, set: { on in actions.setMagnifier { $0.magnifierIncludesAnnotations = on } })) {
                 Text("Include annotations").font(.system(size: 12.5)).foregroundStyle(.white)
             }
             .toggleStyle(.checkbox)
-            .padding(.top, 4)
             .help("Arrows, text and other annotations under the area are enlarged too")
             Toggle(isOn: Binding(get: { doc.magnifierSmooth }, set: { on in actions.setMagnifier { $0.magnifierSmooth = on } })) {
                 Text("Smooth").font(.system(size: 12.5)).foregroundStyle(.white)
@@ -823,12 +826,13 @@ private struct CropPanel: View {
                 VStack(alignment: .leading, spacing: 0) {
                     PanelTitle(title: "Crop", subtitle: "Drag the frame or its handles to choose the part to keep. Past the screenshot's edge adds room around it.")
 
-                    TileButton(selected: false, height: 32,
-                               help: "Move the frame in to the content: plain borders such as white margins or an empty window background are left out",
-                               action: actions.trimToContent) {
-                        Label("Trim to Content", systemImage: "arrow.down.right.and.arrow.up.left").font(.system(size: 12.5, weight: .medium))
+                    SidebarSection("Trim") {
+                        TileButton(selected: false, height: 32,
+                                   help: "Move the frame in to the content: plain borders such as white margins or an empty window background are left out",
+                                   action: actions.trimToContent) {
+                            Label("Trim to Content", systemImage: "arrow.down.right.and.arrow.up.left").font(.system(size: 12.5, weight: .medium))
+                        }
                     }
-                    .padding(.top, 4)
 
                     SidebarSection("Aspect ratio") {
                         SidebarMenu(title: menuTitle, help: "The crop frame's shape (Freeform: any), or an exact size in pixels") {
