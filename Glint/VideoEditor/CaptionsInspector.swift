@@ -175,7 +175,7 @@ struct CaptionsInspector: View {
 
             InspectorHeader("Show")
             ChoiceButtons(titles: CaptionMode.allCases.map(\.title), selected: s.mode == .phrases ? 0 : 1,
-                          helps: ["Whole phrases, up to two lines (more formal)", "A few words at a time, each appearing as it's said"]) {
+                          helps: ["Whole phrases, a few lines at a time (more formal)", "A few words at a time, each appearing as it's said"]) {
                 style.wrappedValue.mode = $0 == 0 ? .phrases : .words
             }
             if s.mode == .words {
@@ -191,6 +191,13 @@ struct CaptionsInspector: View {
                 InspectorHeader("Line length", value: "\(s.lineLength) characters").padding(.top, 4)
                 StepSlider(value: Binding(get: { Double(s.lineLength) }, set: { style.wrappedValue.lineLength = Int($0.rounded()) }),
                            range: 20...60, step: 2, ticks: 5)
+            }
+            InspectorHeader("Lines", value: s.maxLines == 1 ? "1 line" : "Up to \(s.maxLines)").padding(.top, 4)
+            ChoiceButtons(titles: CaptionStyle.lineChoices.map(String.init), selected: s.maxLines - CaptionStyle.lineChoices.lowerBound,
+                          helps: ["One line at a time: longer captions show in parts",
+                                  "Up to two lines at a time",
+                                  "Up to three lines at a time (fewer parts, more text on screen)"]) {
+                style.wrappedValue.maxLines = CaptionStyle.lineChoices.lowerBound + $0
             }
             HStack {
                 Toggle(isOn: style.highlightWord) {
