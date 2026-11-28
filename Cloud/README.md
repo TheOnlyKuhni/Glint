@@ -32,6 +32,9 @@ details in D1 and serves them as share pages. It runs on Cloudflare's free plan.
 | `GET, PUT /v1/uploads/<id>/access` | Who can see an upload: `public`, `private`, `password` (with `password`), `invite` |
 | `POST /v1/uploads/<id>/invites`, `DELETE …/invites/<invite>` | Invite links (each works in the first browser that opens it) |
 | `POST /<id>/unlock`, `GET /<id>/invite/<token>` | A viewer's password form and invite links |
+| `GET, POST /v1/collections`, `GET, PUT, DELETE /v1/collections/<id>` | Collections: list, make (`name`, `uploadIDs`), rename, delete |
+| `POST /v1/collections/<id>/items`, `DELETE …/items/<upload>` | Add uploads to a collection, take one out |
+| `GET /c/<id>`, `/c/<id>/<upload>[.<ext>]` | A collection's page, one of its files, the file itself (its own who-can-see) |
 | `GET /library`, `/login`, `/pair[/<code>]` | Web library (works on phones), sign-in (passkey or recovery key), pairing |
 | `GET, POST /<id>/report` | Report form; reports are pinged to the owner with Take Down buttons |
 | `POST /admin/takedown/<id>[?block]` | Owner only (`ADMIN_TOKEN`): removes a file, `block` also stops its Mac uploading |
@@ -74,7 +77,8 @@ npm run db:local
 npx wrangler dev --local --test-scheduled --var QUOTA_BYTES:3000 --var MAX_FILE_BYTES:2500 --var ADMIN_TOKEN:test
 BASE=http://localhost:8787 npm run smoke   # in another terminal
 BASE=http://localhost:8787 test/accounts.sh
-BASE=http://localhost:8787 test/access.sh     # start the Worker with --var REGISTRATIONS_PER_IP_PER_DAY:50
+BASE=http://localhost:8787 test/access.sh       # start the Worker with --var REGISTRATIONS_PER_IP_PER_DAY:50
+BASE=http://localhost:8787 test/collections.sh  # the same
 ```
 
 To try the Debug app against it: `defaults write com.philippk.glint cloud.serverURL http://localhost:8787`, then

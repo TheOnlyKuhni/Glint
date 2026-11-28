@@ -6,7 +6,8 @@
 // The service never leaves Cloudflare's free tier: Workers and D1 stop at their free limits on their own, and R2 (the
 // only part that would bill) is capped here: total storage, and R2 writes and reads per calendar month.
 
-import { accessAPI, accessOf, canView, claimInvite, forgetAccess, locked, setAccess, unlock } from "./access";
+import { accessAPI, accessOf, canView, claimInvite, forgetAccess, locked, setAccess, unlock, uploadTarget } from "./access";
+import { collectionAPI, collectionRoutes, forgetItem } from "./collections";
 import { accountAPI, authenticateMac, webRoutes } from "./accounts";
 import { appScript, homePage, messagePage, reportPage, reportReasons, sharePage, termsPage } from "./pages";
 import { clean, cleanName, decodeURIComponentSafe, html, int, json, megabytes, now, randomString, sha256 } from "./util";
@@ -91,7 +92,8 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (method === "POST" && path === "/v1/register") return register(request, env);
     const install = await authenticateMac(request, env);
     if (!install) return json({ error: "unauthorized", message: "This Mac isn't registered with Glint Cloud." }, 401);
-    const account = await accountAPI(request, install, env, url) ?? await accessAPI(request, install, env, url);
+    const account = await accountAPI(request, install, env, url) ?? await accessAPI(request, install, env, url)
+      ?? await collectionAPI(request, install, env, url);
     if (account) return account;
     if (method === "GET" && path === "/v1/usage") return usage(install, env);
     if (method === "POST" && path === "/v1/uploads") return upload(request, install, env, url.origin);
@@ -114,11 +116,13 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (gate) {
     const row = await liveUpload(env, gate[1]);
     if (!row) return html(messagePage("Link expired", "This file was deleted or has expired."), 410);
-    if (gate[2] === "unlock" && method === "POST") return unlock(request, env, row, await accessOf(env, row.id));
-    if (gate[3] && method === "GET") return claimInvite(request, env, row, gate[3]);
+    if (gate[2] === "unlock" && method === "POST") return unlock(request, env, uploadTarget(row), await accessOf(env, row.id));
+    if (gate[3] && method === "GET") return claimInvite(request, env, uploadTarget(row), gate[3]);
     return new Response("Method not allowed", { status: 405 });
   }
 
+  const collection = await collectionRoutes(request, env, url);
+  if (collection) return collection;
   const web = await webRoutes(request, env, url);
   if (web) return web;
 
@@ -138,8 +142,8 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
   if (row.blocked) return html(messagePage("Removed", "This file was removed for violating the Glint Cloud terms."), 451);
   const access = await accessOf(env, id);
-  if (!(await canView(request, env, row, access))) {
-    return ext ? new Response("This file isn't public.", { status: 403, headers: { "Cache-Control": "no-store" } }) : locked(row, access);
+  if (!(await canView(request, env, uploadTarget(row), access))) {
+    return ext ? new Response("This file isn't public.", { status: 403, headers: { "Cache-Control": "no-store" } }) : locked(uploadTarget(row), access);
   }
   const isPublic = access.visibility === "public";
   if (ext) return serveFile(request, row, env, url.searchParams.has("download"), isPublic);
@@ -360,7 +364,7 @@ async function report(request: Request, id: string, env: Env, origin: string): P
     return html(messagePage("Nothing to report", "This file was already removed or has expired."), 410);
   }
   const access = await accessOf(env, id);
-  if (!(await canView(request, env, row, access))) return locked(row, access);
+  if (!(await canView(request, env, uploadTarget(row), access))) return locked(uploadTarget(row), access);
   if (request.method === "GET") return html(reportPage(row, origin));
 
   const form = await request.formData().catch(() => null);
@@ -436,7 +440,7 @@ async function deleteAll(install: Install, env: Env): Promise<Response> {
 // MARK: Serving files
 
 /** The file itself, with range requests (video seeking) and conditional requests. */
-async function serveFile(request: Request, row: Upload, env: Env, download: boolean, isPublic: boolean): Promise<Response> {
+export async function serveFile(request: Request, row: Upload, env: Env, download: boolean, isPublic: boolean): Promise<Response> {
   if ((await meter(env, "reads")) > int(env.MONTHLY_READS_LIMIT)) {
     return new Response("Glint Cloud reached its limit for this month. This file can be seen again on the 1st.", { status: 503 });
   }
@@ -497,6 +501,7 @@ async function remove(env: Env, rows: Pick<Upload, "id" | "install_id" | "size">
     env.DB.prepare("DELETE FROM uploads WHERE id = ?").bind(r.id),
     env.DB.prepare("UPDATE installs SET used_bytes = MAX(0, used_bytes - ?) WHERE id = ?").bind(r.size, r.install_id),
     ...forgetAccess(env, r.id),
+    forgetItem(env, r.id),
   ]));
 }
 

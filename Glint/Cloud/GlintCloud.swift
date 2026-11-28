@@ -167,16 +167,37 @@ enum GlintCloud {
     }
 
     /// A one-click link that signs this Mac's browser in to the web library (two minutes, once). A browser that's
-    /// already signed in just opens the library, or `uploadID`'s page (for files that aren't public).
-    static func libraryLink(uploadID: String? = nil) async throws -> URL {
+    /// already signed in just opens the library, or `item`'s page (for ones that aren't public).
+    static func libraryLink(opening item: CloudItem? = nil) async throws -> URL {
         struct Link: Decodable { let url: URL }
         let url = try decode(Link.self, from: await send(path: "v1/account/web-login", method: "POST")).url
-        guard let uploadID, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-        parts.queryItems = [URLQueryItem(name: "next", value: "/\(uploadID)")]
+        guard let item, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.queryItems = [URLQueryItem(name: "next", value: item.pagePath)]
         return parts.url ?? url
     }
 
     // MARK: Who can see
+
+    /// Something that has its own "who can see": an upload or a collection.
+    enum CloudItem: Hashable {
+        case upload(String)
+        case collection(String)
+
+        var apiPath: String {
+            switch self {
+            case let .upload(id): "uploads/\(id)"
+            case let .collection(id): "collections/\(id)"
+            }
+        }
+
+        /// Its page on the service ("/<id>" or "/c/<id>").
+        var pagePath: String {
+            switch self {
+            case let .upload(id): "/\(id)"
+            case let .collection(id): "/c/\(id)"
+            }
+        }
+    }
 
     struct Invite: Decodable, Identifiable, Equatable {
         let id: String
@@ -192,29 +213,66 @@ enum GlintCloud {
         let invites: [Invite]
     }
 
-    static func access(uploadID: String) async throws -> Access {
-        try decode(Access.self, from: await send(path: "v1/uploads/\(uploadID)/access"))
+    static func access(_ item: CloudItem) async throws -> Access {
+        try decode(Access.self, from: await send(path: "v1/\(item.apiPath)/access"))
     }
 
     /// `password` is needed when switching to `.password` without one set, and replaces the old one when given.
-    static func setAccess(uploadID: String, visibility: CloudVisibility, password: String? = nil) async throws -> Access {
+    static func setAccess(_ item: CloudItem, visibility: CloudVisibility, password: String? = nil) async throws -> Access {
         var body = ["visibility": visibility.rawValue]
         if let password, !password.isEmpty { body["password"] = password }
-        return try decode(Access.self, from: await send(path: "v1/uploads/\(uploadID)/access", method: "PUT",
+        return try decode(Access.self, from: await send(path: "v1/\(item.apiPath)/access", method: "PUT",
                                                        headers: ["Content-Type": "application/json"], body: JSONEncoder().encode(body)))
     }
 
     /// A new invite link: it works in the first browser that opens it. The service keeps only its hash, so this is the
     /// only time it's shown.
-    static func createInvite(uploadID: String, label: String) async throws -> URL {
+    static func createInvite(_ item: CloudItem, label: String) async throws -> URL {
         struct Created: Decodable { let url: URL }
         let body = try JSONEncoder().encode(["label": label])
-        return try decode(Created.self, from: await send(path: "v1/uploads/\(uploadID)/invites", method: "POST",
+        return try decode(Created.self, from: await send(path: "v1/\(item.apiPath)/invites", method: "POST",
                                                          headers: ["Content-Type": "application/json"], body: body)).url
     }
 
-    static func revokeInvite(uploadID: String, inviteID: String) async throws {
-        _ = try await send(path: "v1/uploads/\(uploadID)/invites/\(inviteID)", method: "DELETE")
+    static func revokeInvite(_ item: CloudItem, inviteID: String) async throws {
+        _ = try await send(path: "v1/\(item.apiPath)/invites/\(inviteID)", method: "DELETE")
+    }
+
+    // MARK: Collections
+
+    /// Several uploads behind one link.
+    struct Collection: Decodable, Identifiable, Equatable {
+        let id: String
+        let name: String
+        let url: URL
+        let count: Int
+        let views: Int
+        let visibility: CloudVisibility
+        let createdAt: Date
+    }
+
+    static func collections() async throws -> [Collection] {
+        guard isRegistered else { return [] }
+        struct List: Decodable { let collections: [Collection] }
+        return try decode(List.self, from: await send(path: "v1/collections")).collections
+    }
+
+    /// A new collection with these uploads (an empty name gets a dated one).
+    static func createCollection(name: String, uploadIDs: [String]) async throws -> Collection {
+        struct Body: Encodable { let name: String; let uploadIDs: [String] }
+        return try decode(Collection.self, from: await send(path: "v1/collections", method: "POST", headers: ["Content-Type": "application/json"],
+                                                           body: JSONEncoder().encode(Body(name: name, uploadIDs: uploadIDs))))
+    }
+
+    static func addToCollection(id: String, uploadIDs: [String]) async throws -> Collection {
+        let body = try JSONEncoder().encode(["uploadIDs": uploadIDs])
+        return try decode(Collection.self, from: await send(path: "v1/collections/\(id)/items", method: "POST",
+                                                           headers: ["Content-Type": "application/json"], body: body))
+    }
+
+    /// Deletes the collection (its files stay).
+    static func deleteCollection(id: String) async throws {
+        _ = try await send(path: "v1/collections/\(id)", method: "DELETE")
     }
 
     /// A new recovery key; the previous one stops working. The service only keeps its hash.

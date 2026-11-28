@@ -134,3 +134,21 @@ CREATE TABLE IF NOT EXISTS invites (
   claimed_name TEXT                      -- "iPhone · Safari"
 );
 CREATE INDEX IF NOT EXISTS invites_upload ON invites (upload_id);
+
+-- Collections: several uploads behind one link. Who can see one is in upload_access/invites under "c:" + its id.
+CREATE TABLE IF NOT EXISTS collections (
+  id         TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  views      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS collections_account ON collections (account_id, created_at);
+
+CREATE TABLE IF NOT EXISTS collection_items (
+  collection_id TEXT NOT NULL,
+  upload_id     TEXT NOT NULL,
+  added_at      INTEGER NOT NULL,
+  PRIMARY KEY (collection_id, upload_id)
+);
+CREATE INDEX IF NOT EXISTS collection_items_upload ON collection_items (upload_id);

@@ -3,10 +3,10 @@ import SwiftUI
 /// "Who Can See…" for one upload, in its own small window (so it also works from the History overlay): anyone with
 /// the link, only me, people with a password, or invited people (invite links that each work in one browser).
 enum CloudAccessWindow {
-    private static var windows: [String: NSWindow] = [:]
+    private static var windows: [GlintCloud.CloudItem: NSWindow] = [:]
 
-    static func show(uploadID: String, name: String) {
-        if let window = windows[uploadID] {
+    static func show(_ item: GlintCloud.CloudItem, name: String) {
+        if let window = windows[item] {
             window.makeKeyAndOrderFront(nil)
             NSApp.bringToFront()
             return
@@ -15,12 +15,12 @@ enum CloudAccessWindow {
                               backing: .buffered, defer: false)
         window.title = "Who Can See \(name)"
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: CloudAccessView(uploadID: uploadID) { window.close() })
+        window.contentView = NSHostingView(rootView: CloudAccessView(item: item) { window.close() })
         window.center()
-        windows[uploadID] = window
+        windows[item] = window
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
             MainActor.assumeIsolated {
-                windows[uploadID] = nil
+                windows[item] = nil
                 CloudShare.shared.accessChanged()
             }
         }
@@ -30,7 +30,7 @@ enum CloudAccessWindow {
 }
 
 private struct CloudAccessView: View {
-    let uploadID: String
+    let item: GlintCloud.CloudItem
     let close: () -> Void
 
     @State private var access: GlintCloud.Access?
@@ -93,7 +93,7 @@ private struct CloudAccessView: View {
     private var explanation: String {
         switch choice {
         case .everyone: "Anyone who has the link can see it. Link previews in chats show it too."
-        case .onlyMe: "Only you: on your Macs with Glint and in your library's browsers. Others see \"This file is private\"."
+        case .onlyMe: "Only you: on your Macs with Glint and in your library's browsers. Others see that it's private."
         case .password: "Others type the password once, then their browser remembers it for 30 days. A new password signs them out."
         case .invite: "Each invite link works in the first browser that opens it. Revoke one to take that person's access away."
         }
@@ -138,7 +138,7 @@ private struct CloudAccessView: View {
 
     private func load() async {
         do {
-            let loaded = try await GlintCloud.access(uploadID: uploadID)
+            let loaded = try await GlintCloud.access(item)
             access = loaded
             choice = loaded.visibility
         } catch {
@@ -150,7 +150,7 @@ private struct CloudAccessView: View {
         saving = true
         defer { saving = false }
         do {
-            access = try await GlintCloud.setAccess(uploadID: uploadID, visibility: choice, password: choice == .password ? password : nil)
+            access = try await GlintCloud.setAccess(item, visibility: choice, password: choice == .password ? password : nil)
             password = ""
             problem = nil
         } catch {
@@ -161,13 +161,13 @@ private struct CloudAccessView: View {
     /// Makes an invite link and copies it.
     private func invite() async {
         do {
-            let url = try await GlintCloud.createInvite(uploadID: uploadID, label: inviteLabel.trimmingCharacters(in: .whitespaces))
+            let url = try await GlintCloud.createInvite(item, label: inviteLabel.trimmingCharacters(in: .whitespaces))
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.absoluteString, forType: .string)
             newInvite = url
             copied = true
             inviteLabel = ""
-            access = try await GlintCloud.access(uploadID: uploadID)
+            access = try await GlintCloud.access(item)
         } catch {
             problem = (error as? GlintCloud.Failure)?.message ?? "Couldn't reach Glint Cloud."
         }
@@ -175,8 +175,8 @@ private struct CloudAccessView: View {
 
     private func revoke(_ invite: GlintCloud.Invite) async {
         do {
-            try await GlintCloud.revokeInvite(uploadID: uploadID, inviteID: invite.id)
-            access = try await GlintCloud.access(uploadID: uploadID)
+            try await GlintCloud.revokeInvite(item, inviteID: invite.id)
+            access = try await GlintCloud.access(item)
         } catch {
             problem = (error as? GlintCloud.Failure)?.message ?? "Couldn't reach Glint Cloud."
         }
