@@ -1346,6 +1346,9 @@ extension AnnotateWindowController {
                 if parts.count == 2 { state.apply(PlatformSize(width: parts[0], height: parts[1], use: "")); updateCropRoom(growOnly: true) }
             }
         }
+        if query["rect"] == "1" {
+            doc.annotations.append(Annotation(kind: .rectangle, start: CGPoint(x: 40, y: 40), end: CGPoint(x: 200, y: 140), color: doc.color, thickness: 4))
+        }
         if query["apply"] == "1" { if crop != nil { applyCrop() } else { applyResize() } }
         if query["undo"] == "1" { undo(nil) }
         if query["redo"] == "1" { redo(nil) }
