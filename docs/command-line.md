@@ -100,6 +100,7 @@ The "last capture" commands only know captures made since Glint started.
 | `annotate-last-screenshot` | | Opens the last capture in the editor |
 | `pin-last-screenshot` | | Pins the last capture |
 | `upload-last-capture` | | Uploads the last capture to Glint Cloud (beta) and copies its link |
+| `open-cloud-library` | | Opens your Glint Cloud library in the browser, signed in |
 | `annotate-clipboard` | | Opens the image on the clipboard in the editor |
 | `toggle-overlays` | | Hides or shows the Quick Access cards |
 | `save-all-overlays` | | Saves every Quick Access card to the export location and closes them |

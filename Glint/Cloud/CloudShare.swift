@@ -50,6 +50,19 @@ final class CloudShare {
         shared.share(file)
     }
 
+    /// "Glint Cloud Library" (menu bar, shortcut, `glint://open-cloud-library`): the web library in the default
+    /// browser, signed in.
+    static func openLibrary() {
+        guard GlintCloud.isAvailable else { NSSound.beep(); return }
+        Task {
+            do {
+                NSWorkspace.shared.open(try await GlintCloud.libraryLink())
+            } catch {
+                Toast.show(title: "Couldn't open the library", detail: (error as? GlintCloud.Failure)?.message ?? error.localizedDescription)
+            }
+        }
+    }
+
     /// "Upload Last Capture" (menu bar, shortcut, `glint://upload-last-capture`).
     static func uploadLastCapture() {
         guard GlintCloud.isAvailable, let last = HistoryStore.shared.lastCapture else { NSSound.beep(); return }

@@ -29,6 +29,13 @@ check "cross-site posts are refused" "$(status -b "$jar" -H 'Origin: https://evi
 check "cross-site posts are refused (browser)" "$(status -b "$jar" -H 'Sec-Fetch-Site: cross-site' -X POST "$BASE/logout")" 403
 check "account has two devices" "$(status "${a[@]}" "$BASE/v1/account"; grep -o '"kind":"browser"' "$tmp/body" | head -1)" '200"kind":"browser"'
 
+check "Open Library link" "$(status "${a[@]}" -X POST "$BASE/v1/account/web-login")" 201
+link=$(field url)
+check "signed-in browser just opens the library" "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -b "$jar" -c "$jar" "$link")" "303 $BASE/library"
+check "no second device for it" "$(status "${a[@]}" "$BASE/v1/account"; grep -o '"kind":"browser"' "$tmp/body" | wc -l | tr -d ' ')" "2001"
+status "${a[@]}" -X POST "$BASE/v1/account/web-login" >/dev/null; link=$(field url)
+check "a new browser is signed in by the link" "$(curl -s -o /dev/null -w '%{http_code}' -c "$tmp/jar3" "$link"; grep -q gc_session "$tmp/jar3" && echo signed)" "303signed"
+check "the link works once" "$(curl -s -o /dev/null -w '%{http_code}' -c "$tmp/jar4" "$link"; grep -q gc_session "$tmp/jar4" && echo signed)" "303"
 check "recovery key" "$(status "${a[@]}" -X POST "$BASE/v1/account/recovery-key")" 201
 key=$(field key)
 check "recovery key signs a browser in" "$(curl -s -o /dev/null -w '%{http_code}' -c "$tmp/jar2" -X POST -d "key=$key" "$BASE/login/recover")" 303

@@ -41,6 +41,7 @@ final class CaptureCoordinator {
         case .pinImage: PinManager.shared.pinFromPanel()
         case .pinLastScreenshot: PinManager.shared.pinLastScreenshot()
         case .uploadLastCapture: CloudShare.uploadLastCapture()
+        case .openCloudLibrary: CloudShare.openLibrary()
         case .togglePins: PinManager.shared.toggleAll()
         case .closeAllPins: PinManager.shared.closeAll()
         case .allInOne: AllInOne.shared.start()
