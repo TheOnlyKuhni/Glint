@@ -34,12 +34,14 @@ struct CloudSettingsView: View {
 
             Section("Sharing") {
                 Picker(selection: $defaultVisibility) {
-                    Text(CloudVisibility.everyone.title).tag(CloudVisibility.everyone)
-                    Text(CloudVisibility.onlyMe.title).tag(CloudVisibility.onlyMe)
+                    ForEach([CloudVisibility.everyone, .onlyMe, .password]) { option in
+                        Label(option.title, systemImage: option.symbol).tag(option)
+                    }
                 } label: {
                     Text("New uploads can be seen by")
-                    Text("Change it for one upload with its lock button below, or Who Can See… in Capture History.")
+                    Text("Change it for one upload with its button in the list below, or the cloud badge in Capture History.")
                 }
+                if defaultVisibility == .password { DefaultPasswordRow() }
                 Picker(selection: $copyFormat) {
                     ForEach(CloudCopyFormat.allCases) { Text($0.title).tag($0) }
                 } label: {
@@ -180,6 +182,42 @@ struct CloudSettingsView: View {
             loadError = (error as? GlintCloud.Failure)?.message ?? "Couldn't reach Glint Cloud."
         }
         await refresh()
+    }
+}
+
+/// The password for "New uploads can be seen by: People with a password", kept in the Keychain.
+private struct DefaultPasswordRow: View {
+    @State private var password = ""
+    @State private var isSet = GlintCloud.defaultPassword != nil
+    @State private var saved = false
+
+    var body: some View {
+        LabeledContent {
+            HStack {
+                SecureField(isSet ? "New password" : "Password", text: $password)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 180)
+                    .onSubmit(save)
+                Button(saved ? "Saved" : "Save", action: save).disabled(password.count < 4)
+            }
+        } label: {
+            Text("Password for new uploads")
+            if isSet {
+                Text("Set. Tell it to the people you share with. Uploads keep the password they were made with.")
+            } else {
+                Text("Not set yet: until it is, new uploads are only visible to you. At least 4 characters.")
+                    .foregroundStyle(.orange)
+            }
+        }
+        .onChange(of: password) { saved = false }
+    }
+
+    private func save() {
+        guard password.count >= 4 else { return }
+        GlintCloud.defaultPassword = password
+        password = ""
+        isSet = true
+        saved = true
     }
 }
 

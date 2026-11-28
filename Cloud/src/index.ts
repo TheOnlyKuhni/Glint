@@ -191,7 +191,7 @@ async function usage(install: Install, env: Env): Promise<Response> {
 
 /**
  * Stores the request body. Headers: `Content-Length` (required), `X-Glint-Filename` (percent-encoded file name; its
- * extension picks the type), `X-Glint-Scale` (optional: 2 for a Retina screenshot), `X-Glint-Visibility` (optional: "private"). The quota is reserved before the file is written and given back if writing fails.
+ * extension picks the type), `X-Glint-Scale` (optional: 2 for a Retina screenshot), `X-Glint-Visibility` (optional: "private", or "password" with `X-Glint-Password`). The quota is reserved before the file is written and given back if writing fails.
  */
 async function upload(request: Request, install: Install, env: Env, origin: string): Promise<Response> {
   if (env.UPLOADS_ENABLED !== "true") {
@@ -262,13 +262,19 @@ async function upload(request: Request, install: Install, env: Env, origin: stri
     return json({ error: "upload_failed", message: "The upload didn't finish. Please try again." }, 500);
   }
 
-  // "Only me" as the default for new uploads (Glint's setting), sent as X-Glint-Visibility.
-  const visibility = request.headers.get("X-Glint-Visibility");
+  // Who can see new uploads (Glint's setting): X-Glint-Visibility "private", or "password" with X-Glint-Password
+  // (percent-encoded). A password that isn't usable makes the upload private rather than public.
+  let visibility = request.headers.get("X-Glint-Visibility") === "password" ? "password"
+    : request.headers.get("X-Glint-Visibility") === "private" ? "private" : "public";
+  if (visibility === "password") {
+    const password = decodeURIComponentSafe(request.headers.get("X-Glint-Password") ?? "");
+    if (await setAccess(env, id, "password", password || undefined)) visibility = "private";
+  }
   if (visibility === "private") await setAccess(env, id, "private");
 
   return json({
     id,
-    visibility: visibility === "private" ? "private" : "public",
+    visibility,
     url: `${origin}/${id}`,
     fileURL: `${origin}/${id}.${ext}`,
     expiresAt: new Date(expires * 1000).toISOString(),

@@ -508,17 +508,25 @@ struct HistoryItem: View {
             }
             .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isMarked)
             .overlay(alignment: .topTrailing) {
-                if cloudLink != nil {
+                if let link = cloudLink {
                     // Uploaded to Glint Cloud: a cloud on the accent color, top right (the marked check's look).
-                    Image(systemName: "cloud.fill")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(accent))
-                        .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-                        .shadow(color: .black.opacity(0.35), radius: 2.5, y: 1)
-                        .padding(7)
-                        .help("Uploaded to Glint Cloud")
+                    // Clicking it opens Who Can See.
+                    Button {
+                        CaptureHistory.shared.close()
+                        CloudAccessWindow.show(uploadID: link.id, name: link.name ?? entry.fileURL.lastPathComponent)
+                    } label: {
+                        Image(systemName: "cloud.fill")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(accent))
+                            .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                            .shadow(color: .black.opacity(0.35), radius: 2.5, y: 1)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(HoverButtonStyle())
+                    .padding(7)
+                    .help("Uploaded to Glint Cloud. Click to choose who can see it.")
                 }
             }
             if entry.isVideo || entry.isGIF {

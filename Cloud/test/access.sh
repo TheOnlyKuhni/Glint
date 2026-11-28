@@ -51,10 +51,15 @@ check "guest loses access" "$(status -b "$tmp/guest" "$BASE/$id")" 401
 
 check "library can make it public" "$(curl -s -o /dev/null -w '%{http_code}' -b "$tmp/owner" -X POST -d 'visibility=public' "$BASE/library/access/$id")" 303
 check "public again" "$(status "$BASE/$id"; grep -c 'og:image' "$tmp/body")" "2001"
-check "library shows the setting" "$(status -b "$tmp/owner" "$BASE/library"; grep -o 'Anyone with the link</summary>' "$tmp/body" | head -1)" "200Anyone with the link</summary>"
+check "library shows the setting" "$(status -b "$tmp/owner" "$BASE/library"; grep -o 'title="Who can see it: Anyone with the link"' "$tmp/body" | head -1)" '200title="Who can see it: Anyone with the link"'
 
 check "upload straight to private" "$(status "${a[@]}" -X POST -H 'X-Glint-Filename: b.png' -H 'X-Glint-Visibility: private' --data-binary @"$tmp/a.png" "$BASE/v1/uploads"; grep -o '"visibility":"private"' "$tmp/body")" '201"visibility":"private"'
 check "it's locked" "$(status "$BASE/$(field id)")" 401
+check "upload straight to password" "$(status "${a[@]}" -X POST -H 'X-Glint-Filename: c.png' -H 'X-Glint-Visibility: password' -H 'X-Glint-Password: p%C3%A4ss%201' --data-binary @"$tmp/a.png" "$BASE/v1/uploads"; grep -o '"visibility":"password"' "$tmp/body")" '201"visibility":"password"'
+pid=$(field id)
+check "its password works" "$(curl -s -o /dev/null -w '%{http_code}' -X POST --data-urlencode 'password=päss 1' "$BASE/$pid/unlock")" 303
+check "a too short password makes it private" "$(status "${a[@]}" -X POST -H 'X-Glint-Filename: d.png' -H 'X-Glint-Visibility: password' -H 'X-Glint-Password: ab' --data-binary @"$tmp/a.png" "$BASE/v1/uploads"; grep -o '"visibility":"private"' "$tmp/body")" '201"visibility":"private"'
+
 check "someone else's upload can't be changed" "$(status -H "Authorization: Bearer $(curl -s -X POST "$BASE/v1/register" | sed -E 's/.*"token":"([^"]+)".*/\1/')" -X PUT -H 'Content-Type: application/json' -d '{"visibility":"public"}' "$BASE/v1/uploads/$id/access")" 404
 
 rm -rf "$tmp"

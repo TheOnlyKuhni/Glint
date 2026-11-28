@@ -32,22 +32,66 @@ const style = `
   button:hover { filter: brightness(0.92); }
   .hint { color: var(--dim); font-weight: normal; }
   .problem { color: #ff8a80 !important; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; margin: 12px 0 8px; }
-  .tile { background: var(--box); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-  .tile .thumb { display: block; aspect-ratio: 4 / 3; background: #0e0e0e; }
-  .tile .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .tile .thumb .video { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--dim); font-size: 13px; }
-  .tile .info { padding: 8px 10px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 16px; margin: 14px 0 8px; }
+  .tile { position: relative; background: var(--box); border: 1px solid var(--line); border-radius: 12px; }
+  .tile:has(.menu[open]) { z-index: 20; }
+  .tile .thumb { display: block; aspect-ratio: 4 / 3; background: #0e0e0e; border-radius: 11px 11px 0 0; overflow: hidden; }
+  .tile .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
+  .tile .thumb:hover img { transform: scale(1.03); }
+  .tile .thumb .video { display: grid; place-items: center; height: 100%; color: var(--dim); }
+  .tile .thumb .video svg { width: 34px; height: 34px; }
+  .tile .info { padding: 10px 12px 8px; }
   .tile .title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
-  .tile .sub { font-size: 12px; color: var(--dim); }
-  .tile .actions { display: flex; gap: 6px; padding: 0 10px 10px; }
-  .access { margin-top: 6px; font-size: 12px; }
-  .access summary { cursor: pointer; color: var(--dim); }
-  .access form { margin-top: 6px; }
-  .access .choice { padding: 2px 0; font-size: 12px; }
-  .access input[type=password] { width: 100%; margin-top: 4px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line);
-                                 background: var(--bg); color: var(--text); font: inherit; }
-  .access p { margin: 6px 0 0; }
+  .tile .sub { font-size: 12px; color: var(--dim); margin-top: 1px; }
+  .tile-bar { display: flex; align-items: center; gap: 2px; padding: 0 8px 10px 10px; }
+  .tile-bar .grow { flex: 1; }
+  .tile-bar form { margin: 0; }
+  svg.icon { width: 15px; height: 15px; display: block; }
+
+  .mode-public { --mode: #4cc38a; } .mode-private { --mode: #f5a524; }
+  .mode-password { --mode: #a78bfa; } .mode-invite { --mode: #38bdf8; }
+  .menu { position: relative; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px 0 8px; border-radius: 999px;
+          background: #262626; border: 1px solid #353535; color: var(--text); font-size: 12px; font-weight: 600;
+          cursor: pointer; list-style: none; user-select: none; -webkit-user-select: none; transition: background .15s; }
+  .chip::-webkit-details-marker { display: none; }
+  .chip:hover, .menu[open] .chip { background: #303030; }
+  .chip .mode-icon { color: var(--mode); }
+  .chip .chevron { width: 10px; height: 10px; opacity: .55; transition: transform .15s; }
+  .menu[open] .chip .chevron { transform: rotate(180deg); }
+  .panel { position: absolute; left: 0; top: calc(100% + 6px); width: 272px; padding: 6px; border-radius: 14px;
+           background: #1e1e1e; border: 1px solid #383838; box-shadow: 0 18px 50px rgb(0 0 0 / 60%); }
+  .panel.flip { left: auto; right: 0; }
+  .panel-title { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); padding: 6px 8px 6px; }
+  .panel form { margin: 0; }
+  .option { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 0; border-radius: 9px;
+            background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+  button.option:hover { background: #2a2a2a; filter: none; }
+  .option .badge { flex: none; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+                   color: var(--mode); background: color-mix(in srgb, var(--mode) 16%, transparent); }
+  .option .text { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+  .option .text b { font-size: 13px; font-weight: 600; }
+  .option .text small { font-size: 11.5px; color: var(--dim); }
+  .option .check { color: var(--accent); visibility: hidden; }
+  .option.selected .check { visibility: visible; }
+  .option.static { cursor: default; }
+  .password-row { display: flex; gap: 6px; padding: 0 8px 8px 48px; }
+  .password-row input { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid #3a3a3a;
+                        background: #141414; color: var(--text); font: inherit; font-size: 13px; }
+  .password-row input:focus { outline: 2px solid color-mix(in srgb, var(--accent) 60%, transparent); outline-offset: 0; }
+  .password-row button { height: 30px; padding: 0 12px; font-size: 12px; }
+  .icon-button { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border-radius: 8px;
+                 background: transparent; color: var(--dim); transition: background .15s, color .15s; }
+  .icon-button:hover { background: #2c2c2c; color: var(--text); filter: none; }
+  .icon-button.danger { background: transparent; color: var(--dim); }
+  .icon-button.danger:hover { background: #3a2222; color: #ff8a80; }
+  .icon-button .done { display: none; color: #4cc38a; }
+  .icon-button.copied .done { display: block; } .icon-button.copied .idle { display: none; }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .panel, .panel.flip { position: fixed; left: 10px; right: 10px; bottom: 10px; top: auto; width: auto; padding: 8px 8px 12px; }
+    .menu[open]::before { content: ""; position: fixed; inset: 0; background: rgb(0 0 0 / 45%); }
+  }
   .small { padding: 3px 10px; font-size: 12px; background: #2f2f2f; color: var(--text); }
   .danger { background: #3a2222; color: #ff8a80; }
   .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 6px 0 4px; }
@@ -244,27 +288,16 @@ export function libraryPage(data: LibraryData): string {
     const file = `/${u.id}.${ext}`;
     const isVideo = u.content_type.startsWith("video/");
     const days = Math.max(1, Math.ceil((u.expires_at - Date.now() / 1000) / 86_400));
-    const label = visibilityLabels[u.visibility] ?? visibilityLabels.public;
-    const choice = (value: string, text: string) =>
-      `<label class="choice"><input type="radio" name="visibility" value="${value}"${u.visibility === value ? " checked" : ""}> ${text}</label>`;
     return `<div class="tile" id="u-${u.id}">
-  <a class="thumb" href="/${u.id}">${isVideo ? '<div class="video">▶︎ Video</div>' : `<img src="${file}" alt="" loading="lazy">`}</a>
+  <a class="thumb" href="/${u.id}">${isVideo ? `<div class="video">${icon("play")}</div>` : `<img src="${file}" alt="" loading="lazy">`}</a>
   <div class="info"><div class="title" title="${escape(u.name)}">${escape(u.name)}</div>
-  <div class="sub">${megabytes(u.size)} · ${u.views} view${u.views === 1 ? "" : "s"} · ${days} day${days === 1 ? "" : "s"} left</div>
-  <details class="access"><summary>${label}</summary>
-    <form method="post" action="/library/access/${u.id}">
-      ${choice("public", "Anyone with the link")}
-      ${choice("private", "Only me")}
-      ${choice("password", "People with a password")}
-      <input type="password" name="password" placeholder="${u.visibility === "password" ? "New password (optional)" : "Password"}" autocomplete="new-password">
-      ${u.visibility === "invite" ? choice("invite", "Invited people (manage invites in Glint)") : ""}
-      <p><button class="small" type="submit">Save</button></p>
-    </form>
-  </details></div>
-  <div class="actions">
-    <button class="small" data-copy="${data.origin}/${u.id}">Copy Link</button>
+  <div class="sub">${megabytes(u.size)} · ${u.views} view${u.views === 1 ? "" : "s"} · ${days} day${days === 1 ? "" : "s"} left</div></div>
+  <div class="tile-bar">
+    ${accessMenu(u.id, u.visibility)}
+    <span class="grow"></span>
+    <button class="icon-button" data-copy="${data.origin}/${u.id}" title="Copy link">${icon("link", "idle")}${icon("check", "done")}</button>
     <form method="post" action="/library/delete/${u.id}" data-confirm="Delete ${escape(u.name)}? Its link stops working for everyone.">
-      <button class="small danger" type="submit">Delete</button></form>
+      <button class="icon-button danger" type="submit" title="Delete">${icon("trash")}</button></form>
   </div>
 </div>`;
   }).join("\n");
@@ -304,13 +337,64 @@ export function libraryPage(data: LibraryData): string {
 </div>`, "", true);
 }
 
-/** How each "who can see" setting reads in the library. */
-const visibilityLabels: Record<string, string> = {
-  public: "🌐 Anyone with the link",
-  private: "🔒 Only me",
-  password: "🔑 Password",
-  invite: "✉️ Invited people",
+/** Small line icons (Lucide-style strokes, drawn here). */
+const icons: Record<string, string> = {
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 9.2-9.2M17 6l3 3M14.5 8.5l2 2"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  check: '<path d="m5 12 5 5 9-10"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+  play: '<circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z" fill="currentColor"/>',
 };
+
+function icon(name: string, extra = ""): string {
+  return `<svg class="icon ${extra}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+}
+
+/** The four "who can see" settings as the library shows them. */
+const modes: Record<string, { icon: string; short: string; title: string; detail: string }> = {
+  public: { icon: "globe", short: "Anyone", title: "Anyone with the link", detail: "Link previews in chats show it too" },
+  private: { icon: "lock", short: "Only me", title: "Only me", detail: "Your Macs and signed-in browsers" },
+  password: { icon: "key", short: "Password", title: "People with a password", detail: "Viewers type it once" },
+  invite: { icon: "mail", short: "Invited", title: "Invited people", detail: "Manage invite links in Glint" },
+};
+
+/** A tile's "who can see" chip and its menu. Choosing an option saves it right away. */
+function accessMenu(id: string, current: string): string {
+  const mode = modes[current] ?? modes.public;
+  const option = (value: string) => {
+    const m = modes[value];
+    return `<button class="option mode-${value}${current === value ? " selected" : ""}" name="visibility" value="${value}">
+      <span class="badge">${icon(m.icon)}</span>
+      <span class="text"><b>${m.title}</b><small>${m.detail}</small></span>
+      ${icon("check", "check")}</button>`;
+  };
+  const password = modes.password;
+  return `<details class="menu" data-menu>
+  <summary class="chip mode-${current in modes ? current : "public"}" title="Who can see it: ${mode.title}">
+    ${icon(mode.icon, "mode-icon")}${mode.short}${icon("chevron", "chevron")}</summary>
+  <div class="panel">
+    <div class="panel-title">Who can see it</div>
+    <form method="post" action="/library/access/${id}">${option("public")}${option("private")}</form>
+    <form method="post" action="/library/access/${id}">
+      <input type="hidden" name="visibility" value="password">
+      <div class="option static mode-password${current === "password" ? " selected" : ""}">
+        <span class="badge">${icon(password.icon)}</span>
+        <span class="text"><b>${password.title}</b><small>${current === "password" ? "Set a new password below" : password.detail}</small></span>
+        ${icon("check", "check")}</div>
+      <div class="password-row">
+        <input type="password" name="password" minlength="4" placeholder="${current === "password" ? "New password" : "Password"}" autocomplete="new-password"${current === "password" ? "" : " required"}>
+        <button type="submit">${current === "password" ? "Change" : "Set"}</button>
+      </div>
+    </form>
+    ${current === "invite" ? `<div class="option static mode-invite selected"><span class="badge">${icon("mail")}</span>
+      <span class="text"><b>${modes.invite.title}</b><small>${modes.invite.detail}</small></span>${icon("check", "check")}</div>` : ""}
+  </div>
+</details>`;
+}
 
 function date(seconds: number): string {
   return new Date(seconds * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -363,10 +447,13 @@ document.addEventListener("click", async (event) => {
   const copy = event.target.closest("[data-copy]");
   if (copy) {
     await navigator.clipboard.writeText(copy.dataset.copy);
-    const label = copy.textContent;
-    copy.textContent = "Copied";
-    setTimeout(() => { copy.textContent = label; }, 1500);
+    copy.classList.add("copied");
+    setTimeout(() => copy.classList.remove("copied"), 1500);
     return;
+  }
+  // A click outside an open menu closes it.
+  for (const menu of document.querySelectorAll("details[data-menu][open]")) {
+    if (!menu.contains(event.target) || event.target === menu) menu.open = false;
   }
   const button = event.target.closest("[data-action]");
   if (!button) return;
@@ -378,6 +465,20 @@ document.addEventListener("click", async (event) => {
     if (error && error.name === "NotAllowedError") return; // cancelled
     status(error.message || String(error));
   }
+});
+
+// One menu at a time; a menu that would leave the window opens to the left.
+document.addEventListener("toggle", (event) => {
+  const menu = event.target;
+  if (!menu.matches || !menu.matches("details[data-menu]") || !menu.open) return;
+  for (const other of document.querySelectorAll("details[data-menu][open]")) if (other !== menu) other.open = false;
+  const panel = menu.querySelector(".panel");
+  panel.classList.remove("flip");
+  if (panel.getBoundingClientRect().right > window.innerWidth - 8) panel.classList.add("flip");
+}, true);
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") for (const menu of document.querySelectorAll("details[data-menu][open]")) menu.open = false;
 });
 
 document.addEventListener("submit", (event) => {
