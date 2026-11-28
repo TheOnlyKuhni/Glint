@@ -107,8 +107,10 @@ struct CloudLibraryView: View {
     @Bindable var model: CloudLibraryModel
     @State private var pendingDelete: [GlintCloud.RemoteUpload] = []
     @State private var deletingCollection: GlintCloud.Collection?
-    @State private var renaming: GlintCloud.Collection?
     @State private var newName = ""
+    /// The collection's name is being edited in place (the pencil next to it).
+    @State private var editingName = false
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         NavigationSplitView {
@@ -121,6 +123,7 @@ struct CloudLibraryView: View {
         .onChange(of: CloudShare.shared.accessVersion) { Task { await model.load() } }
         .onChange(of: model.section) {
             model.selection = []
+            editingName = false
             Task { await model.loadCollectionItems() }
         }
         .alert(pendingDelete.count == 1 ? "Delete this upload?" : "Delete \(pendingDelete.count) uploads?",
@@ -144,15 +147,6 @@ struct CloudLibraryView: View {
             Button("Cancel", role: .cancel) {}
         } message: { collection in
             Text("The link to \(collection.name) stops working. Its files stay in your library.")
-        }
-        .alert("Rename Collection", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }),
-               presenting: renaming) { collection in
-            TextField("Name", text: $newName)
-            Button("Rename") {
-                let name = newName
-                model.run { try await GlintCloud.renameCollection(id: collection.id, name: name) }
-            }
-            Button("Cancel", role: .cancel) {}
         }
     }
 
@@ -201,7 +195,10 @@ struct CloudLibraryView: View {
         Button("Copy Link") { copy(collection.url) }
         Button("Open in Browser") { CloudShare.openOwned(.collection(collection.id), fallback: collection.url) }
         Button("Who Can See…") { CloudAccessWindow.show(.collection(collection.id), name: collection.name) }
-        Button("Rename…") { newName = collection.name; renaming = collection }
+        Button("Rename") {
+            model.section = .collection(collection.id)
+            DispatchQueue.main.async { startEditingName(collection) }
+        }
         Divider()
         Button("Delete Collection…", role: .destructive) { deletingCollection = collection }
     }
@@ -211,7 +208,6 @@ struct CloudLibraryView: View {
     private var detail: some View {
         VStack(spacing: 0) {
             header
-            if !model.selection.isEmpty { selectionBar }
             if let problem = model.problem {
                 Text(problem).foregroundStyle(.red).font(.callout).padding(.horizontal, 20).padding(.bottom, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -220,36 +216,70 @@ struct CloudLibraryView: View {
                 emptyState
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190, maximum: 260), spacing: 18)], spacing: 18) {
+                    // Room between the cards, so a hovered one (it grows a little) never touches its neighbors.
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190, maximum: 260), spacing: 30)], spacing: 26) {
                         ForEach(model.visible) { upload in
                             UploadCard(upload: upload, localFile: model.localFiles[upload.id], selected: model.selection.contains(upload.id))
-                                .onTapGesture(count: 2) { CloudShare.openOwned(.upload(upload.id), fallback: upload.url) }
-                                .onTapGesture { select(upload) }
+                                // One tap gesture that reads the click count: a separate double-tap gesture made every
+                                // single click wait for the double-click time before it selected.
+                                .onTapGesture {
+                                    if let event = NSApp.currentEvent, [.leftMouseUp, .leftMouseDown].contains(event.type), event.clickCount >= 2 {
+                                        CloudShare.openOwned(.upload(upload.id), fallback: upload.url)
+                                    } else {
+                                        select(upload)
+                                    }
+                                }
                                 .contextMenu { uploadMenu(upload) }
                                 .onDrag { dragItem(upload) }
                         }
                     }
-                    .padding(20)
+                    .padding(24)
                 }
                 .background(Color.clear.contentShape(Rectangle()).onTapGesture { model.selection = [] })
             }
         }
         .frame(minWidth: 480)
+        // Floats over the grid (as in the web library), so selecting doesn't push the cards down.
+        .overlay(alignment: .bottom) {
+            if !model.selection.isEmpty {
+                selectionBar
+                    .padding(.bottom, 16)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.85), value: model.selection.isEmpty)
     }
 
     private var header: some View {
         HStack(spacing: 10) {
             if let collection = model.collection {
-                Text(collection.name).font(.title2.weight(.semibold)).lineLimit(1)
+                if editingName {
+                    TextField("Name", text: $newName)
+                        .textFieldStyle(.plain)
+                        .font(.title2.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .frame(maxWidth: 320, minHeight: 30)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.07)))
+                        .focused($nameFocused)
+                        .onSubmit { saveName(collection) }
+                        .onExitCommand { editingName = false }
+                        .onChange(of: nameFocused) { _, focused in if !focused, editingName { saveName(collection) } }
+                } else {
+                    Text(collection.name).font(.title2.weight(.semibold)).lineLimit(1)
+                        .frame(minHeight: 30)
+                        .onTapGesture(count: 2) { startEditingName(collection) }
+                    Button { startEditingName(collection) } label: { Image(systemName: "pencil") }
+                        .help("Rename the collection")
+                }
                 Button { CloudAccessWindow.show(.collection(collection.id), name: collection.name) } label: {
                     Label(collection.visibility.title, systemImage: collection.visibility.symbol)
                 }
                 .help("Who can see this collection")
                 Button { copy(collection.url) } label: { Image(systemName: "link") }.help("Copy the collection's link")
-                Menu {
-                    collectionMenu(collection)
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).fixedSize()
+                Button { CloudShare.openOwned(.collection(collection.id), fallback: collection.url) } label: { Image(systemName: "safari") }
+                    .help("Open the collection in the browser")
+                Button { deletingCollection = collection } label: { Image(systemName: "trash") }
+                    .help("Delete the collection (its files stay in your library)")
             } else {
                 Text("All Uploads").font(.title2.weight(.semibold))
             }
@@ -271,6 +301,19 @@ struct CloudLibraryView: View {
         .padding(.bottom, 10)
     }
 
+    private func startEditingName(_ collection: GlintCloud.Collection) {
+        newName = collection.name
+        editingName = true
+        DispatchQueue.main.async { nameFocused = true }
+    }
+
+    private func saveName(_ collection: GlintCloud.Collection) {
+        editingName = false
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != collection.name else { return }
+        model.run { try await GlintCloud.renameCollection(id: collection.id, name: name) }
+    }
+
     private var selectionBar: some View {
         HStack(spacing: 12) {
             Text(model.selection.count == 1 ? "1 selected" : "\(model.selection.count) selected").font(.callout.weight(.semibold))
@@ -282,12 +325,17 @@ struct CloudLibraryView: View {
                 }
             }
             Button("Delete…", role: .destructive) { pendingDelete = model.uploads.filter { model.selection.contains($0.id) } }
-            Spacer()
-            Button("Clear") { model.selection = [] }
+            Divider().frame(height: 16)
+            Button { model.selection = [] } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
+                .help("Clear the selection")
         }
-        .padding(.horizontal, 20)
+        .padding(.leading, 16)
+        .padding(.trailing, 12)
         .padding(.vertical, 8)
-        .background(Color.accentColor.opacity(0.12))
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.35), radius: 16, y: 6)
     }
 
     private var emptyState: some View {
@@ -360,45 +408,76 @@ private struct UploadCard: View {
     let selected: Bool
     @State private var thumbnail: NSImage?
     @State private var hovering = false
+    @State private var accessHovering = false
 
     private var daysLeft: Int { max(1, Int(ceil(upload.expiresAt.timeIntervalSinceNow / 86_400))) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.06))
-                if let thumbnail {
-                    Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fill)
-                } else {
-                    Image(systemName: upload.isVideo ? "video" : "photo").font(.system(size: 26)).foregroundStyle(.tertiary)
+            // The 4:3 box sets the size; the picture fills it inside (a filling image laid out on its own grew wider
+            // than its column and ran into the next card).
+            Color.primary.opacity(0.06)
+                .aspectRatio(4 / 3, contentMode: .fit)
+                .overlay {
+                    if let thumbnail {
+                        Image(nsImage: thumbnail).resizable().aspectRatio(contentMode: .fill)
+                    } else {
+                        Image(systemName: upload.isVideo ? "video" : "photo").font(.system(size: 26)).foregroundStyle(.tertiary)
+                    }
                 }
-                if upload.isVideo {
-                    Image(systemName: "play.circle.fill").font(.system(size: 28)).foregroundStyle(.white.opacity(0.9))
-                        .shadow(color: .black.opacity(0.4), radius: 4)
+                .overlay {
+                    if upload.isVideo {
+                        Image(systemName: "play.circle.fill").font(.system(size: 28)).foregroundStyle(.white.opacity(0.9))
+                            .shadow(color: .black.opacity(0.4), radius: 4)
+                    }
                 }
-            }
-            .aspectRatio(4 / 3, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(alignment: .topLeading) {
-                Image(systemName: upload.visibility.symbol)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(Color.black.opacity(0.55)))
-                    .padding(6)
-                    .help(upload.visibility.title)
-            }
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+            // Selected: Capture History's look, a ring around the picture with a gap and a check in the corner.
             .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 13.5, style: .continuous)
                     .stroke(Color.accentColor, lineWidth: 3)
-                    .padding(-3)
+                    .padding(-3.5)
                     .opacity(selected ? 1 : 0)
             )
-            .scaleEffect(hovering && !selected ? 1.015 : 1)
+            .overlay(alignment: .topTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 20, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.accentColor)
+                        .background(Circle().fill(.white).padding(3))
+                        .padding(7)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            // Who can see it: a click opens Who Can See (the library stays open).
+            .overlay(alignment: .topLeading) {
+                Button { CloudAccessWindow.show(.upload(upload.id), name: upload.name) } label: {
+                    Image(systemName: upload.visibility.symbol)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(Circle().fill(Color.black.opacity(accessHovering ? 0.75 : 0.55)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .onHover { accessHovering = $0 }
+                .padding(6)
+                .help("\(upload.visibility.title). Click to choose who can see it.")
+            }
+            .scaleEffect(hovering ? 1.025 : 1)
+            .animation(.spring(response: 0.22, dampingFraction: 0.75), value: selected)
             .animation(.easeOut(duration: 0.15), value: hovering)
 
             VStack(alignment: .leading, spacing: 2) {
+                // Selected names sit on the accent color, as in Finder.
                 Text(upload.name).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(selected ? Color.white : Color.primary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(selected ? Color.accentColor : .clear))
+                    .padding(.horizontal, -5)
                 Text("\(GlintCloud.bytes(upload.size)) · \(upload.views == 1 ? "1 view" : "\(upload.views) views") · \(daysLeft == 1 ? "1 day" : "\(daysLeft) days") left")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
