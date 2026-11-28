@@ -18,6 +18,9 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 - Glint Cloud accounts without email or passwords: Settings › Cloud › Add a Device shows a QR code that opens your
   library on a phone (or a code for another Mac); the web library lists your uploads, devices and passkeys; a
   recovery key gets the account back if every device is lost; "Glint Cloud Library" in the menu bar opens it signed in
+- Who can see each upload: anyone with the link, only me, people with a password, or invited people (each invite
+  link works in one browser and can be revoked). Set it with the lock button in Settings › Cloud, Who Can See… in
+  Capture History or in the web library; new uploads can start as "Only me"
 - Share pages have a Report form; reports reach the owner as a push notification with Take Down buttons
 - Capture History: drag a capture straight out into another app; ⌘-click marks several to drag (or restore with Return)
   at once

@@ -16,6 +16,7 @@ import {
   type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
+import { forgetAccess, setAccess } from "./access";
 import type { Env, Install } from "./index";
 import { libraryPage, loginPage, pairPage } from "./pages";
 import { decodeURIComponentSafe, html, json, now, randomString, redirect, sha256 } from "./util";
@@ -85,7 +86,7 @@ async function touch(env: Env, deviceID: string, name?: string): Promise<void> {
 }
 
 /** "MacBook Pro" from Glint's header, or "iPhone · Safari" from a browser's User-Agent. */
-function deviceName(request: Request, kind: Device["kind"]): string {
+export function deviceName(request: Request, kind: Device["kind"]): string {
   if (kind === "mac") {
     const sent = decodeURIComponentSafe(request.headers.get("X-Glint-Device") ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
     return sent.slice(0, 80) || "Mac";
@@ -240,16 +241,17 @@ export async function webRoutes(request: Request, env: Env, url: URL): Promise<R
   // Pairing: GET shows the question (link previews don't use the code up), POST adds this browser.
   const pairing = path.match(/^\/pair(?:\/([A-Za-z0-9-]{4,12}))?$/);
   if (pairing) {
-    if (method === "GET") return html(pairPage(pairing[1] ? formatCode(normalizeCode(pairing[1])) : ""));
+    if (method === "GET") return html(pairPage(pairing[1] ? formatCode(normalizeCode(pairing[1])) : "", "", safeNext(url.searchParams.get("next"))));
     const form = await request.formData().catch(() => null);
     const code = String(form?.get("code") ?? pairing[1] ?? "");
-    if (await tooManyFailures(request, env)) return html(pairPage(code, "Too many wrong codes from this network. Try again in an hour."), 429);
+    const next = safeNext(String(form?.get("next") ?? ""));
+    if (await tooManyFailures(request, env)) return html(pairPage(code, "Too many wrong codes from this network. Try again in an hour.", next), 429);
     const accountID = await redeemPairing(env, code);
     if (!accountID) {
       await recordFailure(request, env);
-      return html(pairPage(code, "That code isn't valid. Codes work for 10 minutes and only once: make a new one in Glint."), 400);
+      return html(pairPage(code, "That code isn't valid. Codes work for 10 minutes and only once: make a new one in Glint.", next), 400);
     }
-    return signIn(request, env, accountID);
+    return signIn(request, env, accountID, next);
   }
 
   // Glint's "Open Library": a browser that's already signed in to this account just opens the library (no second
@@ -259,32 +261,34 @@ export async function webRoutes(request: Request, env: Env, url: URL): Promise<R
     const accountID = await redeemPairing(env, webLogin[1]);
     if (!accountID) return redirect("/library");
     const current = await authenticateBrowser(request, env);
-    if (current?.id === accountID) return redirect("/library");
+    const next = safeNext(url.searchParams.get("next"));
+    if (current?.id === accountID) return redirect(next);
     if (current) await deleteDevice(env, current.id, current.device_id);
-    return signIn(request, env, accountID);
+    return signIn(request, env, accountID, next);
   }
 
-  if (path === "/login" && method === "GET") return html(loginPage(), 200, {}, true);
+  if (path === "/login" && method === "GET") return html(loginPage("", safeNext(url.searchParams.get("next"))), 200, {}, true);
   if (path === "/login/recover" && method === "POST") {
-    if (await tooManyFailures(request, env)) return html(loginPage("Too many wrong keys from this network. Try again in an hour."), 429, {}, true);
     const form = await request.formData().catch(() => null);
+    const next = safeNext(String(form?.get("next") ?? ""));
+    if (await tooManyFailures(request, env)) return html(loginPage("Too many wrong keys from this network. Try again in an hour.", next), 429, {}, true);
     const accountID = await accountForRecoveryKey(env, String(form?.get("key") ?? ""));
     if (!accountID) {
       await recordFailure(request, env);
-      return html(loginPage("That recovery key isn't valid."), 400, {}, true);
+      return html(loginPage("That recovery key isn't valid.", next), 400, {}, true);
     }
-    return signIn(request, env, accountID);
+    return signIn(request, env, accountID, next);
   }
   if (path === "/webauthn/login/options" && method === "POST") return loginOptions(env, url);
   if (path === "/webauthn/login/verify" && method === "POST") return loginVerify(request, env, url);
 
   if (!["/library", "/logout", "/webauthn/register/options", "/webauthn/register/verify"].includes(path)
-    && !/^\/library\/(delete|devices|passkeys)\//.test(path)) return null;
+    && !/^\/library\/(delete|devices|passkeys|access)\//.test(path)) return null;
 
   const account = await authenticateBrowser(request, env);
   if (!account) return method === "GET" ? redirect("/login") : json({ error: "unauthorized", message: "Please sign in again." }, 401);
 
-  if (path === "/library" && method === "GET") return library(account, env, url.origin);
+  if (path === "/library" && method === "GET") return library(account, env, url.origin, url.searchParams.get("problem") ?? "");
   if (path === "/logout" && method === "POST") {
     await deleteDevice(env, account.id, account.device_id);
     return redirect("/login", { "Set-Cookie": `${sessionCookie}=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0` });
@@ -292,6 +296,14 @@ export async function webRoutes(request: Request, env: Env, url: URL): Promise<R
   if (path === "/webauthn/register/options" && method === "POST") return registerOptions(account, env, url);
   if (path === "/webauthn/register/verify" && method === "POST") return registerVerify(request, account, env, url);
 
+  const change = path.match(/^\/library\/access\/([A-Za-z0-9]{10})$/);
+  if (change && method === "POST") {
+    const owned = await env.DB.prepare("SELECT id FROM uploads WHERE id = ? AND install_id = ?").bind(change[1], account.id).first();
+    if (!owned) return redirect("/library");
+    const form = await request.formData().catch(() => null);
+    const problem = await setAccess(env, change[1], String(form?.get("visibility") ?? ""), String(form?.get("password") ?? "") || undefined);
+    return redirect(problem ? `/library?problem=${encodeURIComponent(problem)}#u-${change[1]}` : `/library#u-${change[1]}`);
+  }
   const deletion = path.match(/^\/library\/delete\/([A-Za-z0-9]{10})$/);
   if (deletion && method === "POST") {
     await deleteUpload(env, account.id, deletion[1]);
@@ -311,16 +323,17 @@ export async function webRoutes(request: Request, env: Env, url: URL): Promise<R
 }
 
 /** A new browser device for the account, with its session cookie (a year). */
-async function signIn(request: Request, env: Env, accountID: string): Promise<Response> {
+async function signIn(request: Request, env: Env, accountID: string, next = "/library"): Promise<Response> {
   const token = "gc_" + randomString(40);
   await env.DB.prepare("INSERT INTO devices (id, account_id, token_hash, kind, name, created_at, last_seen) VALUES (?, ?, ?, 'browser', ?, ?, ?)")
     .bind(randomString(12), accountID, await sha256(token), deviceName(request, "browser"), now(), now()).run();
-  return redirect("/library", { "Set-Cookie": `${sessionCookie}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000` });
+  return redirect(next, { "Set-Cookie": `${sessionCookie}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=31536000` });
 }
 
-async function library(account: Account, env: Env, origin: string): Promise<Response> {
+async function library(account: Account, env: Env, origin: string, problem: string): Promise<Response> {
   const uploads = await env.DB.prepare(
-    "SELECT * FROM uploads WHERE install_id = ? AND blocked = 0 AND expires_at > ? ORDER BY created_at DESC LIMIT 500",
+    `SELECT u.*, COALESCE(a.visibility, 'public') AS visibility FROM uploads u LEFT JOIN upload_access a ON a.upload_id = u.id
+     WHERE u.install_id = ? AND u.blocked = 0 AND u.expires_at > ? ORDER BY u.created_at DESC LIMIT 500`,
   ).bind(account.id, now()).all();
   const devices = await env.DB.prepare("SELECT id, kind, name, created_at, last_seen FROM devices WHERE account_id = ? ORDER BY created_at")
     .bind(account.id).all<Device>();
@@ -333,6 +346,7 @@ async function library(account: Account, env: Env, origin: string): Promise<Resp
     uploads: uploads.results as never,
     devices: devices.results.map((d) => ({ ...d, current: d.id === account.device_id })),
     passkeys: passkeys.results,
+    problem,
   }), 200, { "Cache-Control": "no-store" }, true);
 }
 
@@ -343,6 +357,7 @@ async function deleteUpload(env: Env, accountID: string, id: string): Promise<vo
   await env.DB.batch([
     env.DB.prepare("DELETE FROM uploads WHERE id = ?").bind(id),
     env.DB.prepare("UPDATE installs SET used_bytes = MAX(0, used_bytes - ?) WHERE id = ?").bind(row.size, accountID),
+    ...forgetAccess(env, id),
   ]);
 }
 
@@ -438,13 +453,13 @@ function sameOrigin(request: Request, url: URL): boolean {
   return origin === null || origin === url.origin;
 }
 
-async function tooManyFailures(request: Request, env: Env): Promise<boolean> {
+export async function tooManyFailures(request: Request, env: Env): Promise<boolean> {
   const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM failures WHERE ip_hash = ? AND created_at > ?")
     .bind(await ipHash(request, env), now() - 3600).first<{ n: number }>();
   return (row?.n ?? 0) >= 20;
 }
 
-async function recordFailure(request: Request, env: Env): Promise<void> {
+export async function recordFailure(request: Request, env: Env): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("DELETE FROM failures WHERE created_at < ?").bind(now() - 86_400),
     env.DB.prepare("INSERT INTO failures (ip_hash, created_at) VALUES (?, ?)").bind(await ipHash(request, env), now()),
@@ -455,12 +470,17 @@ async function ipHash(request: Request, env: Env): Promise<string> {
   return sha256((request.headers.get("CF-Connecting-IP") ?? "local") + (env.IP_SALT ?? ""));
 }
 
-function cookie(request: Request, name: string): string | null {
+export function cookie(request: Request, name: string): string | null {
   for (const part of (request.headers.get("Cookie") ?? "").split(";")) {
     const [key, ...value] = part.trim().split("=");
     if (key === name) return value.join("=") || null;
   }
   return null;
+}
+
+/** Where to go after signing in: the library, or one of the account's files (a private link that asked to sign in). */
+function safeNext(value: string | null): string {
+  return value && /^\/[A-Za-z0-9]{10}$/.test(value) ? value : "/library";
 }
 
 function normalizeCode(code: string): string {

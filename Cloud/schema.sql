@@ -113,3 +113,24 @@ CREATE TABLE IF NOT EXISTS failures (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS failures_ip ON failures (ip_hash, created_at);
+
+-- Who can see an upload, when it's not "anyone with the link" (no row = public).
+CREATE TABLE IF NOT EXISTS upload_access (
+  upload_id     TEXT PRIMARY KEY,
+  visibility    TEXT NOT NULL,           -- "private", "password" or "invite"
+  password_hash TEXT,                    -- "salt$hash"
+  updated_at    INTEGER NOT NULL
+);
+
+-- Invite links ("invited people"): each works in the first browser that opens it.
+CREATE TABLE IF NOT EXISTS invites (
+  id           TEXT PRIMARY KEY,
+  upload_id    TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  label        TEXT NOT NULL DEFAULT '',
+  created_at   INTEGER NOT NULL,
+  claimed_at   INTEGER,
+  claim_hash   TEXT,                     -- the claiming browser's cookie (hashed)
+  claimed_name TEXT                      -- "iPhone · Safari"
+);
+CREATE INDEX IF NOT EXISTS invites_upload ON invites (upload_id);

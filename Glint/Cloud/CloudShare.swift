@@ -63,6 +63,19 @@ final class CloudShare {
         }
     }
 
+    /// Bumped when "Who Can See" changed something, so Settings › Cloud reloads its list.
+    private(set) var accessVersion = 0
+
+    func accessChanged() { accessVersion += 1 }
+
+    /// Opens one of this Mac's uploads in the browser, signed in, so files that aren't public open too.
+    static func openOwned(uploadID: String, fallback: URL) {
+        Task {
+            let url = (try? await GlintCloud.libraryLink(uploadID: uploadID)) ?? fallback
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     /// "Upload Last Capture" (menu bar, shortcut, `glint://upload-last-capture`).
     static func uploadLastCapture() {
         guard GlintCloud.isAvailable, let last = HistoryStore.shared.lastCapture else { NSSound.beep(); return }

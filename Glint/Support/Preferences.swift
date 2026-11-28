@@ -156,6 +156,8 @@ enum Prefs {
     static let cloudAcceptedTerms = Pref(key: "cloud.acceptedTerms", defaultValue: false)
     /// What the clipboard gets after an upload.
     static let cloudCopyFormat = Pref(key: "cloud.copyFormat", defaultValue: CloudCopyFormat.link)
+    /// Who can see new uploads at first (each one can be changed later).
+    static let cloudDefaultVisibility = Pref(key: "cloud.defaultVisibility", defaultValue: CloudVisibility.everyone)
 
     // MARK: Advanced
     static let askForName = Pref(key: "advanced.askForName", defaultValue: false)
@@ -328,6 +330,28 @@ enum AudioTracks: String, CaseIterable, Identifiable {
     case single, separate
     var id: String { rawValue }
     var title: String { self == .single ? "Single track" : "Separate tracks" }
+}
+
+/// Who can see an upload (the service's names as raw values).
+enum CloudVisibility: String, CaseIterable, Identifiable, Codable {
+    case everyone = "public", onlyMe = "private", password, invite
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .everyone: "Anyone with the link"
+        case .onlyMe: "Only me"
+        case .password: "People with a password"
+        case .invite: "Invited people"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .everyone: "globe"
+        case .onlyMe: "lock.fill"
+        case .password: "key.fill"
+        case .invite: "envelope.fill"
+        }
+    }
 }
 
 enum CloudCopyFormat: String, CaseIterable, Identifiable {
