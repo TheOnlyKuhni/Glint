@@ -86,7 +86,7 @@ async function touch(env: Env, deviceID: string, name?: string): Promise<void> {
     .bind(now(), name ?? null, deviceID, now() - 3600).run();
 }
 
-/** "MacBook Pro" from Glint's header, or "iPhone · Safari" from a browser's User-Agent. */
+/** "MacBook Pro" from Glint's header, or "Safari on iPhone" from a browser's User-Agent. */
 export function deviceName(request: Request, kind: Device["kind"]): string {
   if (kind === "mac") {
     const sent = decodeURIComponentSafe(request.headers.get("X-Glint-Device") ?? "").replace(/[\u0000-\u001f\u007f]/g, "").trim();
@@ -97,7 +97,7 @@ export function deviceName(request: Request, kind: Device["kind"]): string {
     : /Macintosh/.test(agent) ? "Mac" : /Windows/.test(agent) ? "Windows" : /Linux/.test(agent) ? "Linux" : "Browser";
   const browser = /Edg\//.test(agent) ? "Edge" : /Firefox\//.test(agent) ? "Firefox" : /Chrome\//.test(agent) ? "Chrome"
     : /Safari\//.test(agent) ? "Safari" : "";
-  return browser ? `${device} · ${browser}` : device;
+  return browser ? `${browser} on ${device}` : device;
 }
 
 // MARK: Glint's API (/v1/account/…)
