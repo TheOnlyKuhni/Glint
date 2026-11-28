@@ -189,6 +189,15 @@ enum DebugHooks {
             }
         case "debug-state":
             glintLog((window.windowController as? VideoEditorWindowController)?.debugState ?? "no video editor")
+        case "debug-move":
+            mouse(.mouseMoved, point("x", "y"), mods, 0, window)
+        case "debug-scroll":
+            // A horizontal scroll of `dx` points at x, y (scrolls the History row).
+            let p = point("x", "y"), dx = Int32(query["dx"] ?? "") ?? -200
+            if let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0) {
+                cg.location = CGPoint(x: window.frame.minX + p.x, y: (NSScreen.screens.first?.frame.height ?? 0) - window.frame.minY - p.y)
+                if let e = NSEvent(cgEvent: cg) { window.sendEvent(e) }
+            }
         case "debug-mouseup":
             mouse(.leftMouseUp, point("x", "y"), mods, 1, window)
         case "debug-add-image":
