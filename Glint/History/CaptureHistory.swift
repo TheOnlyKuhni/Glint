@@ -108,6 +108,9 @@ final class HistoryModel: ObservableObject {
     @Published var marked: Set<URL> = []
     /// The thumbnail under the pointer (where a drag-out starts).
     var hovered: URL?
+    /// Where the row scrolls to: set by the arrow keys only. Hovering selects without scrolling; scrolling there moved
+    /// a half-visible thumbnail under the pointer, which then selected the next one, and so on to the right.
+    @Published var scrollTarget: URL?
     /// Loaded thumbnails, for the drag images.
     var thumbnails: [URL: NSImage] = [:]
     var actions: HistoryActions?
@@ -147,6 +150,7 @@ final class HistoryModel: ObservableObject {
         guard !list.isEmpty else { return }
         let i = list.firstIndex { $0.fileURL == selected } ?? -step
         selected = list[min(max(i + step, 0), list.count - 1)].fileURL
+        scrollTarget = selected
     }
 
     func reload() {
@@ -439,7 +443,7 @@ struct HistoryPanel: View {
                     .padding(.top, 4)
                 }
                 .padding(.top, -4)
-                .onChange(of: model.selected) { _, url in
+                .onChange(of: model.scrollTarget) { _, url in
                     guard let url else { return }
                     withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(url) }
                 }

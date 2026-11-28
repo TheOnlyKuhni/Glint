@@ -47,6 +47,10 @@ enum DebugHooks {
             if query["hover"] == "1" { QuickAccessManager.shared.debugShowHover() }
             return true
         }
+        if command == "debug-library" {
+            CloudLibraryWindow.show()
+            return true
+        }
         if command == "debug-card", let action = query["action"] {
             QuickAccessManager.shared.debugCard(action)
             return true
