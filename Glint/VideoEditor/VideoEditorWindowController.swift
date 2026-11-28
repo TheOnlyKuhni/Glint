@@ -32,7 +32,7 @@ final class VideoEditorState: ObservableObject {
 }
 
 /// The video editor: a 1180×858 window with the file name in the middle of a 52pt
-/// bar (Share + Export on the right), an icon rail and inspector on the left, the preview with transport controls,
+/// bar (Share, Export and Done on the right), an icon rail and inspector on the left, the preview with transport controls,
 /// and a timeline with a zoom track and the clip's thumbnails underneath.
 final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
     private static var open: [VideoEditorWindowController] = []
@@ -175,14 +175,15 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
         let content = NSView()
         content.wantsLayer = true
         content.layer?.backgroundColor = NSColor(white: 0x21 / 255.0, alpha: 1).cgColor
-        // The title bar's band, then the head bar (under any tabs) with Share, Save and Export on the right.
+        // The title bar's band, then the head bar (under any tabs) with Share, Export and Done on the right, like the
+        // screenshot editor's.
         let band = EditorHeadBar.titleBand()
         let buttons = NSHostingView(rootView: HStack(spacing: 8) {
             HeadShareButton(help: "Share the edited video") { [weak self] anchor in self?.share(from: anchor) }
-            Button("Save") { [weak self] in self?.save() }
-                .buttonStyle(BarTextButtonStyle(prominent: false)).help("Save the edits into this recording (Quick Access and History)")
             Button("Export") { [weak self] in self?.showExport() }
-                .buttonStyle(BarTextButtonStyle(prominent: true)).help("Export the edited video")
+                .buttonStyle(BarTextButtonStyle(prominent: false)).help("Export: choose where to save it, its size and format")
+            Button("Done") { [weak self] in self?.done() }
+                .buttonStyle(BarTextButtonStyle(prominent: true)).help("Finish editing: the edits go into this recording (Quick Access and History)")
         }.fixedSize())
         buttons.sizingOptions = [.intrinsicContentSize]
         let head = EditorHeadBar(trailing: buttons)
@@ -589,6 +590,11 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
         guard isGIF, movie.pathExtension.lowercased() != "gif" else { return movie }
         let gif = movie.deletingPathExtension().appendingPathExtension("gif")
         return await GIFEncoder.encode(movie: movie, to: gif) ? gif : nil
+    }
+
+    /// Done: the edits go into the recording (Save), or without edits the editor just closes.
+    func done() {
+        if project.isEdited { save() } else { window?.performClose(nil) }
     }
 
     /// Save: the edit replaces the recording's file, so the Quick Access card and the history show the edited

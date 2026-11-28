@@ -283,7 +283,7 @@ private struct MainSwitch: View {
     let help: String
     var body: some View {
         Toggle(isOn: $isOn) { Text(title).font(.system(size: 13.5)).foregroundStyle(.white) }
-            .toggleStyle(BlueSwitch())
+            .toggleStyle(.checkbox)
             .help(help)
     }
 }
@@ -294,7 +294,7 @@ private struct Check: View {
     let help: String
     var body: some View {
         Toggle(isOn: $isOn) { Text(title).font(.system(size: 13)).foregroundStyle(.white) }
-            .toggleStyle(BlueSwitch())
+            .toggleStyle(.checkbox)
             .help(help)
     }
 }

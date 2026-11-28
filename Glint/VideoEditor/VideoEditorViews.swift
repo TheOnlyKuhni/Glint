@@ -587,7 +587,7 @@ private struct AudioInspector: View {
             if project.hasAudio {
                 // The switch first, then the volume in a box (0–200%, 100% in the middle).
                 Toggle(isOn: $project.edit.includeAudio) { Text("Include audio").font(.system(size: 13.5)).foregroundStyle(.white) }
-                    .toggleStyle(BlueSwitch())
+                    .toggleStyle(.checkbox)
                     .help("Play and export the video with its sound")
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {

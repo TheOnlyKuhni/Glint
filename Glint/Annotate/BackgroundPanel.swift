@@ -376,7 +376,7 @@ struct BackgroundControls: View {
                             Toggle(r.menuTitle, isOn: Binding(get: { ratio.wrappedValue == r }, set: { if $0 { ratio.wrappedValue = r } }))
                         }
                     }
-                    Toggle("Auto-balance", isOn: binding(\.autoBalance)).toggleStyle(BlueSwitch()).font(.system(size: 12.5))
+                    Toggle("Auto-balance", isOn: binding(\.autoBalance)).toggleStyle(.checkbox).font(.system(size: 12.5))
                         .disabled(target.isWindowCapture)
                         .help("The screenshot's edge color fades into the background around it")
                         .padding(.top, 4)

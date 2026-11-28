@@ -23,7 +23,7 @@ struct CaptionsInspector: View {
                 generateSection
             } else {
                 Toggle(isOn: $project.edit.showCaptions) { Text("Show captions").font(.system(size: 13.5)).foregroundStyle(.white) }
-                    .toggleStyle(BlueSwitch())
+                    .toggleStyle(.checkbox)
                     .help("Show the captions in the video and the export")
                 Group {
                     lookSection
@@ -79,7 +79,7 @@ struct CaptionsInspector: View {
             }
             if audioTracks > 1 {
                 Toggle(isOn: $microphoneOnly) { Text("Microphone only").font(.system(size: 12.5)).foregroundStyle(.white) }
-                    .toggleStyle(BlueSwitch())
+                    .toggleStyle(.checkbox)
                     .help("Transcribe only your voice, not sound from other apps (the recording kept them on separate tracks)")
             }
             switch generator.phase {
@@ -203,7 +203,7 @@ struct CaptionsInspector: View {
                 Toggle(isOn: style.highlightWord) {
                     Text(s.mode == .phrases ? "Highlight the spoken word" : "Highlight the newest word").font(.system(size: 12.5)).foregroundStyle(.white)
                 }
-                .toggleStyle(BlueSwitch())
+                .toggleStyle(.checkbox)
                 Spacer()
                 if s.highlightWord { ColorWell(hex: style.highlightColor, help: "Highlight color") }
             }
@@ -226,7 +226,7 @@ struct CaptionsInspector: View {
             divider
 
             HStack {
-                Toggle(isOn: style.box) { Text("Box").font(.system(size: 13.5)).foregroundStyle(.white) }.toggleStyle(BlueSwitch())
+                Toggle(isOn: style.box) { Text("Box").font(.system(size: 13.5)).foregroundStyle(.white) }.toggleStyle(.checkbox)
                     .help("A box behind the text")
                 Spacer()
                 if s.box { ColorWell(hex: style.boxColor, help: "Box color") }
