@@ -536,6 +536,12 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
 
     /// ⌘C / ⇧⌘C: copy the annotated screenshot.
     @objc func copy(_ sender: Any?) {
+        // Text selected in the screenshot (Select tool): ⌘C copies that text.
+        if let text = canvas.selectedText, !text.isEmpty {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+            return
+        }
         canvas.endTextEditing()
         guard let file = exportedFile(), let image = doc.renderedImage() else { NSSound.beep(); return }
         Clipboard.copy(CaptureItem(image: image, scale: doc.scale, date: Date(), fileURL: file, kind: .screenshot))

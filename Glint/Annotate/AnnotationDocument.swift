@@ -238,6 +238,8 @@ final class AnnotationDocument {
     /// Text line boxes found in the screenshot (for the highlighter and Redact's Text only), filled in shortly after
     /// opening. Observed: Text only redactions draw again once they're known.
     private(set) var textLines: [CGRect] = [] { didSet { effects.textLines = textLines } }
+    /// The words found, line by line in reading order (selecting and copying text with the Select tool).
+    private(set) var textWordLines: [[TextRecognizer.Word]] = []
 
     /// Web and mail links in the screenshot's text and QR codes (the bottom bar's Links list).
     private(set) var links: [URL] = []
@@ -251,6 +253,8 @@ final class AnnotationDocument {
             let (lines, payloads) = await (recognized, codes)
             guard image === baseImage else { return }  // cropped meanwhile: that image's own detection follows
             textLines = lines.map(\.rect)
+            textWordLines = lines.sorted { abs($0.rect.midY - $1.rect.midY) > min($0.rect.height, $1.rect.height) / 2 ? $0.rect.midY < $1.rect.midY : $0.rect.minX < $1.rect.minX }
+                .map(\.words).filter { !$0.isEmpty }
             links = TextCapture.links(in: lines, codes: payloads)
         }
     }
@@ -569,6 +573,7 @@ final class AnnotationDocument {
         imageSize = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
         effects = RedactEffects(base: image, scale: scale)
         textLines = []
+        textWordLines = []
         isDirty = true
         if detectsText { detectText() }
     }

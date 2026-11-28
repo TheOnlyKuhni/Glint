@@ -28,7 +28,7 @@ import ScreenCaptureKit
 ///     glint://debug-support-note   (the 50th-capture support note, right away)
 ///     glint://debug-state   (logs the frontmost video editor's playhead and timeline scroll)
 ///     glint://debug-key?…&queue=1   (through the app's event queue, so event monitors see it)
-///     glint://debug-drag?…&hold=1   (no mouse-up at the end), glint://debug-mouseup?x=&y=
+///     glint://debug-drag?…&hold=1   (no mouse-up at the end), &queue=1 (through the event queue), glint://debug-mouseup?x=&y=
 ///     glint://debug-upload?path=   (Glint Cloud upload of a file, as the Quick Access link button)
 ///     glint://debug-capture-area?x=&y=&w=&h=   (the capture flow for a rect, no selection UI)
 ///     glint://debug-capture-window?id=   (window capture of a CGWindowID)
@@ -266,13 +266,13 @@ enum DebugHooks {
             let size = CGSize(width: side("w", window.minSize.width), height: side("h", window.minSize.height))
             window.setFrame(CGRect(x: window.frame.minX, y: window.frame.maxY - size.height, width: size.width, height: size.height), display: true)
         case "debug-drag":
-            let a = point("x1", "y1"), b = point("x2", "y2")
-            mouse(.leftMouseDown, a, mods, 1, window)
+            let a = point("x1", "y1"), b = point("x2", "y2"), queued = query["queue"] == "1"
+            mouse(.leftMouseDown, a, mods, 1, window, queued: queued)
             for i in 1...12 {
                 let t = CGFloat(i) / 12
-                mouse(.leftMouseDragged, NSPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), mods, 1, window)
+                mouse(.leftMouseDragged, NSPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t), mods, 1, window, queued: queued)
             }
-            if query["hold"] != "1" { mouse(.leftMouseUp, b, mods, 1, window) }
+            if query["hold"] != "1" { mouse(.leftMouseUp, b, mods, 1, window, queued: queued) }
         default:
             glintLog("debug: unknown \(command)")
         }

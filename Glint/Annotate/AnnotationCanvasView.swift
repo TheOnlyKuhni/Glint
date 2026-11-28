@@ -160,6 +160,93 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     /// the backdrop, screenshot and annotations but not the selection handles.
     private lazy var backdropView = CanvasOverlayView(canvas: self) { $0.drawBackdrop(in: $1) }
     private lazy var selectionView = CanvasOverlayView(canvas: self) { $0.drawSelectionLayer(in: $1) }
+    // MARK: Text selection
+
+    /// The screenshot's text selected with the Select tool: from the word where the drag started to the one under
+    /// the pointer (indexes into `words`, in reading order).
+    private var textSelection: (anchor: Int, focus: Int)? { didSet { selectionView.needsDisplay = true } }
+    private var selectingText = false
+
+    /// Every word, in reading order, with its line.
+    private var words: [(word: TextRecognizer.Word, line: Int)] {
+        doc.textWordLines.enumerated().flatMap { i, line in line.map { ($0, i) } }
+    }
+
+    /// Text can be selected here: the Select tool, nothing being edited or cropped, and no object under the pointer.
+    private func allowsTextSelection(at p: CGPoint) -> Bool {
+        tool == .select && !doc.isCropping && !doc.isResizing && textView == nil && previewImage == nil && hitTestAnnotation(p) == nil
+    }
+
+    /// The word under `p` (a little slack around it, so a drag can start just before the first letter).
+    private func word(at p: CGPoint) -> Int? {
+        let slack = 6 / magnification
+        return words.firstIndex { $0.word.rect.insetBy(dx: -slack, dy: -2 / magnification).contains(p) }
+    }
+
+    /// The word a drag at `p` reaches: on the nearest line, the one under the pointer or the nearest one to its side.
+    private func nearestWord(to p: CGPoint) -> Int? {
+        let all = words
+        guard !all.isEmpty else { return nil }
+        let lines = doc.textWordLines
+        let line = lines.indices.min { a, b in
+            func distance(_ i: Int) -> CGFloat {
+                let top = lines[i].map(\.rect.minY).min() ?? 0, bottom = lines[i].map(\.rect.maxY).max() ?? 0
+                return p.y < top ? top - p.y : p.y > bottom ? p.y - bottom : 0
+            }
+            return distance(a) < distance(b)
+        } ?? 0
+        let inLine = all.indices.filter { all[$0].line == line }
+        guard let first = inLine.first, let last = inLine.last else { return nil }
+        // Past the line's end: its last word; before its start: its first; else the word there or the nearest one.
+        if p.x >= inLine.map({ all[$0].word.rect.maxX }).max() ?? .infinity { return last }
+        if p.x <= inLine.map({ all[$0].word.rect.minX }).min() ?? -.infinity { return first }
+        return inLine.first { all[$0].word.rect.minX <= p.x && p.x <= all[$0].word.rect.maxX }
+            ?? inLine.min { abs(all[$0].word.rect.midX - p.x) < abs(all[$1].word.rect.midX - p.x) }
+    }
+
+    /// The selected text: on each line, its text from the first selected word to the last (punctuation and all);
+    /// lines joined by line breaks.
+    var selectedText: String? {
+        guard let sel = textSelection else { return nil }
+        let all = words, range = min(sel.anchor, sel.focus)...max(sel.anchor, sel.focus)
+        guard range.upperBound < all.count else { return nil }
+        let lineWords = doc.textWordLines
+        var lines: [(line: Int, first: TextRecognizer.Word, last: TextRecognizer.Word)] = []
+        for i in range {
+            if let l = lines.last, l.line == all[i].line { lines[lines.count - 1].last = all[i].word } else { lines.append((all[i].line, all[i].word, all[i].word)) }
+        }
+        return lines.map { l in
+            let utf16 = Array(l.first.lineText.utf16)
+            guard l.first.start < l.last.end, l.last.end <= utf16.count else { return l.first.text }
+            // From the line's start when the first word is its first, to its end when the last word is its last (so
+            // leading and trailing punctuation, and a word Vision gave no box for, come along); otherwise through the
+            // word plus the punctuation right after it (a comma, a period, a bracket).
+            let words = lineWords.indices.contains(l.line) ? lineWords[l.line] : []
+            let start = words.first?.start == l.first.start ? 0 : l.first.start
+            var end = l.last.end
+            if words.last?.end == l.last.end { end = utf16.count }
+            while end < utf16.count, let c = Unicode.Scalar(utf16[end]), CharacterSet.punctuationCharacters.union(.symbols).contains(c) { end += 1 }
+            return String(utf16CodeUnits: Array(utf16[start..<end]), count: end - start).trimmingCharacters(in: .whitespaces)
+        }.joined(separator: "\n")
+    }
+
+    func clearTextSelection() { if textSelection != nil { textSelection = nil } }
+
+    /// The selection's highlight: one band per line, from its first selected word to its last.
+    private func drawTextSelection(_ ctx: CGContext) {
+        guard let sel = textSelection else { return }
+        let all = words, range = min(sel.anchor, sel.focus)...max(sel.anchor, sel.focus)
+        guard range.upperBound < all.count else { return }
+        var bands: [Int: CGRect] = [:]
+        for i in range { bands[all[i].line] = bands[all[i].line].map { $0.union(all[i].word.rect) } ?? all[i].word.rect }
+        ctx.saveGState()
+        ctx.setFillColor(NSColor.controlAccentColor.withAlphaComponent(0.32).cgColor)
+        for band in bands.values {
+            ctx.addPath(CGPath(roundedRect: band.insetBy(dx: -2, dy: -1.5), cornerWidth: 2, cornerHeight: 2, transform: nil))
+        }
+        ctx.fillPath()
+        ctx.restoreGState()
+    }
 
     /// Shown instead of the screenshot and its annotations (Crop's Straighten: the turned, flattened screenshot).
     var previewImage: CGImage? {
@@ -222,6 +309,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     }
 
     func drawSelectionLayer(in ctx: CGContext) {
+        drawTextSelection(ctx)
         if let selected = doc.selected, doc.editingTextID == nil { drawSelection(for: selected, ctx: ctx) }
         if let guide = axisGuide { drawAxisGuide(through: guide.origin, horizontal: guide.horizontal, ctx: ctx) }
     }
@@ -286,6 +374,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             view.clipsToBounds = !doc.expandsCanvas
             view.bounds = bounds
         }
+        if tool != .select || doc.isCropping { clearTextSelection() }
     }
 
     private func drawSelection(for a: Annotation, ctx: CGContext) {
@@ -425,7 +514,10 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         if doc.isCropping { return .arrow }
         let zoom = magnification
         switch tool {
-        case .select: return .arrow
+        case .select:
+            // The I-beam over text that can be selected.
+            if let p = hoverPoint, allowsTextSelection(at: p), word(at: p) != nil { return .iBeam }
+            return .arrow
         case .draw:
             let width = max(2, AnnotationStyle.thicknesses[doc.thickness] * 0.75)
             return PreviewCursor.circle(diameter: width * zoom)
@@ -511,6 +603,22 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             }
         }
         if drawsOnly { doc.selectedID = nil }
+
+        // Select tool on the screenshot's text: select it (double-click a word, triple-click its line).
+        clearTextSelection()
+        if allowsTextSelection(at: p), let i = word(at: p) {
+            doc.selectedID = nil
+            let all = words
+            switch event.clickCount {
+            case 2: textSelection = (i, i)
+            case 3...:
+                let line = all.indices.filter { all[$0].line == all[i].line }
+                textSelection = (line.first ?? i, line.last ?? i)
+            default: textSelection = (i, i)
+            }
+            selectingText = event.clickCount < 2
+            return
+        }
 
         // Text tool: a double-click on a text edits it, also with the canvas locked (the first click's empty text is
         // gone again by now).
@@ -640,6 +748,10 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
 
     /// One step of the current drag; also re-run when a modifier key goes down or up mid-drag, so ⇧ and ⌥ act live.
     private func drag(to p: CGPoint, flags: NSEvent.ModifierFlags) {
+        if selectingText {
+            if let i = nearestWord(to: p), let sel = textSelection { textSelection = (sel.anchor, i) }
+            return
+        }
         lastDragPoint = p
         let shift = flags.contains(.shift), option = flags.contains(.option)
         let anchor = arrowAnchor
@@ -769,6 +881,11 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if selectingText {
+            selectingText = false
+            doc.isInteracting = false
+            return
+        }
         if isPanning {
             isPanning = false
             if spaceHeld { NSCursor.openHand.set() }

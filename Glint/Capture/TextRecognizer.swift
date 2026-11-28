@@ -9,6 +9,16 @@ enum TextRecognizer {
         let text: String
         /// In image points, top-left origin.
         let rect: CGRect
+        /// Its words and their boxes (same space), left to right.
+        var words: [Word] = []
+    }
+
+    struct Word {
+        let text: String
+        let rect: CGRect
+        /// Where it is in its line's text (UTF-16 offsets), so a copy keeps the punctuation between words.
+        var start = 0, end = 0
+        var lineText = ""
     }
 
     /// `accurate` reads bullets and dashes (the fast model drops them). On macOS 27.0 the accurate model sometimes
@@ -38,10 +48,21 @@ enum TextRecognizer {
                 try? VNImageRequestHandler(cgImage: image).perform([request])
                 let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
                 let lines = (request.results ?? []).compactMap { obs -> Line? in
-                    guard let text = obs.topCandidates(1).first?.string else { return nil }
-                    let b = obs.boundingBox  // normalized, bottom-left origin
-                    let rect = CGRect(x: b.minX * size.width, y: (1 - b.maxY) * size.height, width: b.width * size.width, height: b.height * size.height)
-                    return Line(text: text, rect: rect)
+                    guard let candidate = obs.topCandidates(1).first else { return nil }
+                    let text = candidate.string
+                    func points(_ b: CGRect) -> CGRect {  // normalized, bottom-left origin
+                        CGRect(x: b.minX * size.width, y: (1 - b.maxY) * size.height, width: b.width * size.width, height: b.height * size.height)
+                    }
+                    let rect = points(obs.boundingBox)
+                    var words: [Word] = []
+                    text.enumerateSubstrings(in: text.startIndex..., options: .byWords) { word, range, _, _ in
+                        guard let word, let box = try? candidate.boundingBox(for: range)?.boundingBox else { return }
+                        // A word's box spans the line's height, so selections look even.
+                        let r = points(box)
+                        words.append(Word(text: word, rect: CGRect(x: r.minX, y: rect.minY, width: r.width, height: rect.height),
+                                          start: range.lowerBound.utf16Offset(in: text), end: range.upperBound.utf16Offset(in: text), lineText: text))
+                    }
+                    return Line(text: text, rect: rect, words: words)
                 }
                 _ = answer(lines)
             }
