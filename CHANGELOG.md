@@ -14,6 +14,11 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
   Until the next click on the canvas, changing the mode or strength changes all the redactions it just added.
   Everything runs on the Mac
 
+- Auto Redact can also find dates (written out, numeric and with a time, such as "12 May 2024", "May 12, 2024 at
+  10:30", "12.05.1990", "3/15/2025" or "2024-05-12"); off by default, turned on in its list
+- ⌘-click objects in Annotate to select several: they move, change style and are deleted together; ⌘-click a
+  selected one to take it out again
+
 ### Changed
 
 - New Forest background in the same soft style as the other landscape backgrounds

@@ -120,7 +120,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
 
     private func observeDocument() {
         withObservationTracking {
-            _ = doc.annotations; _ = doc.selectedID; _ = doc.editingTextID; _ = doc.tool; _ = doc.background; _ = doc.counter; _ = doc.imageSize; _ = doc.expansion; _ = doc.baseImage; _ = doc.expandsCanvas; _ = doc.textLines; _ = doc.filter
+            _ = doc.annotations; _ = doc.selectedID; _ = doc.markedIDs; _ = doc.editingTextID; _ = doc.tool; _ = doc.background; _ = doc.counter; _ = doc.imageSize; _ = doc.expansion; _ = doc.baseImage; _ = doc.expandsCanvas; _ = doc.textLines; _ = doc.filter
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -310,7 +310,11 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
 
     func drawSelectionLayer(in ctx: CGContext) {
         drawTextSelection(ctx)
-        if let selected = doc.selected, doc.editingTextID == nil { drawSelection(for: selected, ctx: ctx) }
+        if doc.editingTextID == nil {
+            // ⌘-clicked objects: their outline (resizing is the selection's job).
+            for a in doc.annotations where doc.markedIDs.contains(a.id) { drawSelection(for: a, ctx: ctx, handles: false) }
+            if let selected = doc.selected { drawSelection(for: selected, ctx: ctx) }
+        }
         if let guide = axisGuide { drawAxisGuide(through: guide.origin, horizontal: guide.horizontal, ctx: ctx) }
     }
 
@@ -377,7 +381,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         if tool != .select || doc.isCropping { clearTextSelection() }
     }
 
-    private func drawSelection(for a: Annotation, ctx: CGContext) {
+    private func drawSelection(for a: Annotation, ctx: CGContext, handles showsHandles: Bool = true) {
         let m = magnification
         ctx.saveGState()
         ctx.setStrokeColor(NSColor.controlAccentColor.cgColor)
@@ -407,7 +411,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
             ctx.stroke(bounds(of: a).insetBy(dx: -5 / m, dy: -5 / m))
         }
         ctx.setLineDash(phase: 0, lengths: [])
-        for (_, point) in handles(for: a) {
+        for (_, point) in showsHandles ? handles(for: a) : [] {
             let r = 4.5 / m
             let c = CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)
             ctx.setFillColor(NSColor.controlAccentColor.cgColor)
@@ -592,6 +596,14 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         let drawsOnly = tool != .select && !doc.canvasUnlocked
         let flags = event.modifierFlags
 
+        // ⌘-click on an object (any tool): it joins the selection, or leaves it.
+        if flags.intersection([.command, .option, .control, .shift]) == .command, let hit = hitTestAnnotation(p) {
+            clearTextSelection()
+            doc.toggleMark(hit.id)
+            dragState = .none
+            return
+        }
+
         // Handles of the current selection resize it with any tool, locked or not (they're on screen to be used).
         if let selected = doc.selected {
             let r = 7 / magnification
@@ -642,7 +654,12 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                 doc.annotations.append(copy)
                 hit = copy
             }
-            doc.selectedID = hit.id
+            // A click on one of several selected objects keeps them all (a drag moves them together).
+            if !flags.contains(.option), doc.selectedIDs.count > 1, doc.selectedIDs.contains(hit.id) {
+                doc.focusSelected(hit.id)
+            } else {
+                doc.selectedID = hit.id
+            }
             movingPart = hit.kind == .magnifier && hit.magnifierStyle == .callout && !flags.contains(.option) ? magnifierPart(hit, at: p) : nil
             beginMove(hit.id, at: p)
             return
@@ -840,6 +857,8 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
                     a.offset(by: step)
                 }
             }
+            // The other selected objects come along.
+            if part == nil { for other in doc.markedIDs where other != id { update(other) { $0.offset(by: step) } } }
         case .resizing(let id, let handle):
             update(id) { a in
                 switch handle {
@@ -1093,7 +1112,8 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
     }
 
     private func nudge(keyCode: Int, step: CGFloat) {
-        guard let id = doc.selectedID else { return }
+        let ids = doc.selectedIDs
+        guard !ids.isEmpty else { return }
         doc.checkpoint("Move")
         let d: CGVector = switch keyCode {
         case kVK_LeftArrow: CGVector(dx: -step, dy: 0)
@@ -1101,7 +1121,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         case kVK_UpArrow: CGVector(dx: 0, dy: -step)
         default: CGVector(dx: 0, dy: step)
         }
-        update(id) { $0.offset(by: d) }
+        for id in ids { update(id) { $0.offset(by: d) } }
     }
 
     // MARK: Text editing

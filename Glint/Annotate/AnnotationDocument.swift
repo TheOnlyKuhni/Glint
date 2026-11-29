@@ -18,7 +18,37 @@ final class AnnotationDocument {
     private(set) var expansion = BackgroundStyle.Insets()
     /// "Grow canvas": annotations past the screenshot widen the canvas; off, their outside parts are cut off.
     var expandsCanvas = Defaults[Prefs.annotateExpandCanvas] { didSet { if expandsCanvas != oldValue { updateExpansion() } } }
-    var selectedID: UUID? { didSet { if selectedID != nil { placedID = nil; redactGroup = [] }; if selectedID != oldValue { onSelectionChange?() } } }
+    var selectedID: UUID? {
+        didSet {
+            if selectedID != nil { placedID = nil; redactGroup = [] }
+            if !keepsMarks { markedIDs = [] }
+            if selectedID != oldValue { onSelectionChange?() }
+        }
+    }
+    /// ⌘-clicked objects selected together with `selectedID` (the one whose options the sidebar shows): they move,
+    /// change style and are deleted together.
+    var markedIDs: Set<UUID> = []
+    @ObservationIgnored private var keepsMarks = false
+    /// Everything selected: the selection and the ⌘-clicked objects.
+    var selectedIDs: Set<UUID> { markedIDs.union(selectedID.map { [$0] } ?? []) }
+
+    /// ⌘-click: adds the object to the selection, or takes it out again.
+    func toggleMark(_ id: UUID) {
+        var all = selectedIDs
+        if all.contains(id) { all.remove(id) } else { all.insert(id) }
+        let primary = all.contains(id) ? id : (selectedID.flatMap { all.contains($0) ? $0 : nil } ?? all.first)
+        setSelection(primary, marked: all)
+    }
+
+    /// Makes `id` the one the sidebar shows, keeping the rest of the selection (a click on one of several selected).
+    func focusSelected(_ id: UUID) { setSelection(id, marked: selectedIDs) }
+
+    private func setSelection(_ primary: UUID?, marked: Set<UUID>) {
+        keepsMarks = true
+        selectedID = primary
+        keepsMarks = false
+        markedIDs = primary.map { marked.subtracting([$0]) } ?? []
+    }
     /// The object just placed while placed objects stay unselected (Settings): it shows no handles, but the toolbar's
     /// options still change it until something else is selected or drawn, the tool changes or the canvas is clicked.
     @ObservationIgnored var placedID: UUID? { didSet { if placedID != nil { redactGroup = [] } } }
@@ -384,9 +414,10 @@ final class AnnotationDocument {
     }
 
     func deleteSelected() {
-        guard let id = selectedID else { return }
+        let ids = selectedIDs
+        guard !ids.isEmpty else { return }
         checkpoint("Delete")
-        annotations.removeAll { $0.id == id }
+        annotations.removeAll { ids.contains($0.id) }
         selectedID = nil
     }
 
@@ -461,8 +492,18 @@ final class AnnotationDocument {
     /// Applies the toolbar's color/thickness/size to the selected object (or the one just placed).
     func applyStyleToSelection() {
         if styleTarget == nil, hasRedactGroup { applyStyleToRedactGroup(); return }
-        guard var a = styleTarget, let index = annotations.firstIndex(where: { $0.id == a.id }) else { return }
+        guard let target = styleTarget else { return }
         checkpoint("Change Style")
+        // The ⌘-clicked objects change with the selection.
+        let ids = markedIDs.union([target.id])
+        var list = annotations
+        for i in list.indices where ids.contains(list[i].id) { list[i] = styled(list[i]) }
+        annotations = list
+    }
+
+    /// `a` with the toolbar's color, size and the options of its kind.
+    private func styled(_ a: Annotation) -> Annotation {
+        var a = a
         a.color = color
         a.thickness = thickness
         a.fontSize = fontSize
@@ -485,7 +526,7 @@ final class AnnotationDocument {
         default: break
         }
         applySketch(to: &a, tool: AnnotateTool(drawing: a.kind))
-        annotations[index] = a
+        return a
     }
 
     // MARK: Magnifiers

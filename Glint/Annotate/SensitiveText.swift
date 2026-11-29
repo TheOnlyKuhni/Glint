@@ -3,7 +3,7 @@ import AppKit
 
 /// The kinds of sensitive information Auto Redact looks for. Which ones are on is remembered across Glint.
 nonisolated enum SensitiveKind: String, CaseIterable, Identifiable, Sendable {
-    case email, phone, address, card, iban, secret, password, ipAddress, idNumber, link, face
+    case email, phone, address, card, iban, secret, password, ipAddress, idNumber, date, link, face
 
     var id: String { rawValue }
 
@@ -18,13 +18,14 @@ nonisolated enum SensitiveKind: String, CaseIterable, Identifiable, Sendable {
         case .password: "Passwords"
         case .ipAddress: "IP Addresses"
         case .idNumber: "Social Security Numbers"
+        case .date: "Dates"
         case .link: "Links"
         case .face: "Faces"
         }
     }
 
-    /// Links and faces are often the point of a screenshot, so they're off until turned on.
-    var onByDefault: Bool { self != .link && self != .face }
+    /// Dates, links and faces are often the point of a screenshot (or just a timestamp), so they're off until turned on.
+    var onByDefault: Bool { ![.date, .link, .face].contains(self) }
 
     private static let key = "redact.autoKinds"
 
@@ -102,6 +103,7 @@ nonisolated enum SensitiveText {
         if kinds.contains(.phone) { detectorTypes.insert(.phoneNumber) }
         if kinds.contains(.address) { detectorTypes.insert(.address) }
         if kinds.contains(.link) { detectorTypes.insert(.link) }
+        if kinds.contains(.date) { detectorTypes.insert(.date) }
         if !detectorTypes.isEmpty, let detector = try? NSDataDetector(types: detectorTypes.rawValue) {
             for m in detector.matches(in: text, range: all) {
                 switch m.resultType {
@@ -111,6 +113,12 @@ nonisolated enum SensitiveText {
                     if (7...15).contains(digits) { found.append(m.range) }
                 case .link:
                     if let url = m.url, url.scheme != "mailto" { found.append(m.range) }
+                case .date:
+                    // Written dates ("12 May 2024", "May 12", "12/05/24", "2024-05-12"), with a time if one follows;
+                    // not words alone ("today", "Monday") or a time alone.
+                    let s = ns.substring(with: m.range)
+                    if s.contains(where: \.isNumber), !s.contains(where: \.isLetter) ? s.contains(where: { "./-".contains($0) }) : true,
+                       !Self.isTimeOnly(s) { found.append(m.range) }
                 default:
                     found.append(m.range)
                 }
@@ -145,10 +153,24 @@ nonisolated enum SensitiveText {
             regex(#"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"#)
             regex(#"\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b"#, options: .caseInsensitive)
         }
+        if kinds.contains(.date) {
+            // Numeric dates the detector can miss: 12.05.2024, 2024-05-12, 12/05/2024, 05/2024.
+            regex(#"\b(?:\d{1,2}[./-]\d{1,2}[./-](?:\d{4}|\d{2})|\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}/\d{4})\b"#) { s in
+                let parts = s.split(whereSeparator: { "./-".contains($0) }).compactMap { Int($0) }
+                return parts.contains { $0 >= 1900 && $0 <= 2100 } || (parts.count == 3 && parts[0] <= 31 && parts[1] <= 12)
+            }
+        }
         if kinds.contains(.idNumber) {
             regex(#"\b\d{3}-\d{2}-\d{4}\b"#)
         }
         return found
+    }
+
+    /// "10:30", "Monday at 3 pm": no number left once the times are taken out, so no calendar date.
+    static func isTimeOnly(_ s: String) -> Bool {
+        let rest = s.replacingOccurrences(of: #"\d{1,2}(?::\d{2}){1,2}|\d{1,2}\s*[ap]\.?m\.?"#, with: "",
+                                          options: [.regularExpression, .caseInsensitive])
+        return !rest.contains(where: \.isNumber)
     }
 
     static func luhn(_ digits: String) -> Bool {
