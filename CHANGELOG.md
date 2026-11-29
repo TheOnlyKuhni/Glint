@@ -4,6 +4,17 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 
 ## [Unreleased]
 
+### Added
+
+- Auto Redact: the Redact tool's Redact Sensitive Info button covers email addresses, phone numbers, postal
+  addresses, card numbers, IBANs, API keys and tokens, passwords, IP addresses and Social Security numbers found in
+  the screenshot, in the chosen redact mode, as one undo step. The triangle next to it picks what is looked for (links
+  and faces are off by default), and the choice is remembered. Everything runs on the Mac
+
+### Changed
+
+- New Forest background in the same soft style as the other landscape backgrounds
+
 ## [1.1]
 
 ### Added

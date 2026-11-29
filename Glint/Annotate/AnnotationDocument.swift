@@ -244,9 +244,12 @@ final class AnnotationDocument {
     /// Web and mail links in the screenshot's text and QR codes (the bottom bar's Links list).
     private(set) var links: [URL] = []
 
+    /// The text recognition running (or done) for the current image; Auto Redact waits for it.
+    @ObservationIgnored private var textTask: Task<Void, Never>?
+
     func detectText() {
         let image = baseImage, scale = scale
-        Task {
+        textTask = Task {
             // The capture's stored text when there is one; otherwise the accurate recognizer (links need every
             // character right), and the result is kept with the capture for next time.
             let file = textFile, size = imageSize
@@ -264,6 +267,34 @@ final class AnnotationDocument {
                 .map(\.words).filter { !$0.isEmpty }
             links = TextCapture.links(in: lines, codes: payloads)
         }
+    }
+
+    /// Auto Redact: Redact objects (in the Redact tool's current mode) over everything of `kinds` found in the text
+    /// and, for faces, the image, as one undo step. Places already covered by a redaction are left alone. Returns how
+    /// many were added.
+    func autoRedact(_ kinds: Set<SensitiveKind>) async -> Int {
+        await textTask?.value
+        let lines = textWordLines, image = baseImage, scale = scale
+        var boxes = await Task.detached(priority: .userInitiated) {
+            SensitiveText.boxes(in: lines, kinds: kinds) + (kinds.contains(.face) ? SensitiveText.faces(in: image, scale: scale) : [])
+        }.value
+        guard image === baseImage else { return 0 }
+        let bounds = CGRect(origin: .zero, size: imageSize)
+        let covered = annotations.filter { $0.kind == .redact }.map(\.rect)
+        boxes = boxes.map { $0.intersection(bounds) }.filter { box in
+            !box.isEmpty && !covered.contains { $0.insetBy(dx: -1, dy: -1).contains(box) }
+        }
+        guard !boxes.isEmpty else { return 0 }
+        checkpoint("Auto Redact")
+        annotations += boxes.map { box in
+            var a = Annotation(kind: .redact, start: CGPoint(x: box.minX, y: box.minY), end: CGPoint(x: box.maxX, y: box.maxY),
+                               color: color, thickness: thickness)
+            a.variant = redactMode.rawValue
+            a.amount = redactAmount
+            return a
+        }
+        selectedID = nil
+        return boxes.count
     }
 
     /// The text line under a point, if any (a little vertical slack for imprecise clicks).

@@ -345,6 +345,7 @@ struct AnnotateOptionsPanel: View {
                 InfoBox { Text("Pick a tool in the toolbar to draw, or click an object to change its color, size and style.") }
                     .padding(.top, 8)
             }
+            if tool == .redact, doc.selected == nil { AutoRedactSection(doc: doc).sectionBreak() }
             if hasColor { colorSection.sectionBreak() }
             if tool == .text { fontSizeSection.sectionBreak() }
             if hasThickness { thicknessSection.sectionBreak() }
@@ -1234,5 +1235,72 @@ private struct ResizePanel: View {
         .frame(maxWidth: .infinity).frame(height: 30)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(W.box))
         .help(width ? "The new width" : "The new height")
+    }
+}
+
+/// Redact's Automatic section: one button covers everything sensitive found in the screenshot (in the mode below, as
+/// one undo step); the triangle next to it opens the kinds to look for, remembered across Glint.
+private struct AutoRedactSection: View {
+    let doc: AnnotationDocument
+    @State private var kinds = SensitiveKind.enabled
+    @State private var working = false
+    @State private var result: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            InspectorHeader("Automatic").padding(.top, 6)
+            HStack(spacing: 4) {
+                TileButton(selected: false, height: 32,
+                           help: "Covers the sensitive information found in the screenshot: \(summary). The triangle picks what is looked for.",
+                           action: run) {
+                    HStack(spacing: 6) {
+                        if working { ProgressView().controlSize(.small) } else { Image(systemName: "wand.and.stars") }
+                        Text("Redact Sensitive Info").font(.system(size: 12.5, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
+                    }
+                }
+                .disabled(working || kinds.isEmpty)
+                Menu {
+                    ForEach(SensitiveKind.allCases) { kind in
+                        Toggle(kind.title, isOn: Binding(get: { kinds.contains(kind) }, set: { on in
+                            if on { kinds.insert(kind) } else { kinds.remove(kind) }
+                            SensitiveKind.enabled = kinds
+                        }))
+                    }
+                    Divider()
+                    Button("Select All") { kinds = Set(SensitiveKind.allCases); SensitiveKind.enabled = kinds }
+                    Button("Reset to Defaults") { kinds = Set(SensitiveKind.allCases.filter(\.onByDefault)); SensitiveKind.enabled = kinds }
+                } label: {
+                    Image(systemName: "triangle.fill").font(.system(size: 7)).rotationEffect(.degrees(180))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 32)
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(W.box))
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("What Redact Sensitive Info looks for")
+            }
+            if let result {
+                Text(result).font(.system(size: 12)).foregroundStyle(Color(white: 0.62))
+            }
+        }
+        .onAppear { kinds = SensitiveKind.enabled }
+    }
+
+    private var summary: String {
+        let names = SensitiveKind.allCases.filter(kinds.contains).map { $0.title.lowercased() }
+        return names.isEmpty ? "nothing is picked" : names.joined(separator: ", ")
+    }
+
+    private func run() {
+        working = true
+        result = nil
+        Task {
+            let count = await doc.autoRedact(kinds)
+            working = false
+            result = count == 0 ? "Nothing new found to redact." : "Redacted \(count) \(count == 1 ? "place" : "places"). ⌘Z undoes it."
+        }
     }
 }
