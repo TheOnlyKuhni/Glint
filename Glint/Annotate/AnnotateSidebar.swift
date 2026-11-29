@@ -230,11 +230,14 @@ private struct TileButton<Label: View>: View {
 struct SidebarSection<Content: View>: View {
     let title: String?
     var value: String?
+    /// The panel's first section: right under the panel's title, with no hairline.
+    var first = false
     let content: Content
 
-    init(_ title: String?, value: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String?, value: String? = nil, first: Bool = false, @ViewBuilder content: () -> Content) {
         self.title = title
         self.value = value
+        self.first = first
         self.content = content()
     }
 
@@ -243,15 +246,16 @@ struct SidebarSection<Content: View>: View {
             if let title { InspectorHeader(title, value: value).padding(.top, 6) }
             content
         }
-        .sectionBreak()
+        .sectionBreak(line: !first)
     }
 }
 
 extension View {
     /// Starts a new group in a sidebar: a hairline above it, with even room on both sides.
-    func sectionBreak() -> some View {
+    /// `line: false` for the first group under a panel's title: it follows the title directly.
+    func sectionBreak(line: Bool = true) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Rectangle().fill(W.line).frame(height: 1).padding(.top, 14).padding(.bottom, 8)
+            if line { Rectangle().fill(W.line).frame(height: 1).padding(.top, 14).padding(.bottom, 8) } else { Color.clear.frame(height: 6) }
             self
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -345,8 +349,8 @@ struct AnnotateOptionsPanel: View {
                 InfoBox { Text("Pick a tool in the toolbar to draw, or click an object to change its color, size and style.") }
                     .padding(.top, 8)
             }
-            if tool == .redact, doc.selected == nil { AutoRedactSection(doc: doc).sectionBreak() }
-            if hasColor { colorSection.sectionBreak() }
+            if autoRedacts { AutoRedactSection(doc: doc).sectionBreak(line: false) }
+            if hasColor { colorSection.sectionBreak(line: !autoRedacts) }
             if tool == .text { fontSizeSection.sectionBreak() }
             if hasThickness { thicknessSection.sectionBreak() }
             if hasStyle {
@@ -354,17 +358,19 @@ struct AnnotateOptionsPanel: View {
                     styleSection
                     if tool == .redact { redactTextOnlySection; if doc.redactMode.hasStrength { amountSection } }
                 }
-                .sectionBreak()
+                .sectionBreak(line: hasColor || autoRedacts)
             }
             if tool == .spotlight { spotlightSection.sectionBreak() }
             if tool == .magnifier { magnifierSection.sectionBreak() }
             if HandDrawn.tools.contains(tool) { handDrawnSection.sectionBreak() }
             if tool == .counter { counterSection.sectionBreak() }
-            if tool == .emoji { emojiSection.sectionBreak() }
+            if tool == .emoji { emojiSection.sectionBreak(line: false) }
         }
     }
 
     private var hasColor: Bool { tool.usesColor }
+    /// Redact without a selection starts with Auto Redact.
+    private var autoRedacts: Bool { tool == .redact && doc.selected == nil }
     private var hasStyle: Bool { [.arrow, .text, .redact, .spotlight, .counter].contains(tool) }
 
     private static let emojis = ["👍", "👎", "👀", "✅", "❌", "⚠️", "❗️", "❓", "💡", "🔥", "⭐️", "❤️",
@@ -771,7 +777,7 @@ private struct AddImagePanel: View {
                 BigActionButton(symbol: "folder", title: "Choose From File…", shortcut: "⌘I",
                                 help: "Add an image file", action: actions.chooseImage)
             }
-            .sectionBreak()
+            .sectionBreak(line: false)
         }
     }
 }
@@ -827,7 +833,7 @@ private struct CropPanel: View {
                 VStack(alignment: .leading, spacing: 0) {
                     PanelTitle(title: "Crop", subtitle: "Drag the frame or its handles to choose the part to keep. Past the screenshot's edge adds room around it.")
 
-                    SidebarSection("Trim") {
+                    SidebarSection("Trim", first: true) {
                         TileButton(selected: false, height: 32,
                                    help: "Move the frame in to the content: plain borders such as white margins or an empty window background are left out",
                                    action: actions.trimToContent) {
@@ -1106,7 +1112,7 @@ private struct ResizePanel: View {
                 VStack(alignment: .leading, spacing: 0) {
                     PanelTitle(title: "Resize", subtitle: "Make the whole screenshot bigger or smaller. Nothing is cut off or added: to keep only part of it or add room around it, use Crop.")
 
-                    SidebarSection("Size") {
+                    SidebarSection("Size", first: true) {
                         HStack(spacing: 0) {
                             sizeSummary("Current", pixels(current), bytes: state.currentFileBytes, highlighted: false)
                             Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color(white: 0.45))
@@ -1245,6 +1251,7 @@ private struct AutoRedactSection: View {
     @State private var kinds = SensitiveKind.enabled
     @State private var working = false
     @State private var result: String?
+    @State private var showsKinds = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -1259,34 +1266,45 @@ private struct AutoRedactSection: View {
                     }
                 }
                 .disabled(working || kinds.isEmpty)
-                Menu {
-                    ForEach(SensitiveKind.allCases) { kind in
-                        Toggle(kind.title, isOn: Binding(get: { kinds.contains(kind) }, set: { on in
-                            if on { kinds.insert(kind) } else { kinds.remove(kind) }
-                            SensitiveKind.enabled = kinds
-                        }))
-                    }
-                    Divider()
-                    Button("Select All") { kinds = Set(SensitiveKind.allCases); SensitiveKind.enabled = kinds }
-                    Button("Reset to Defaults") { kinds = Set(SensitiveKind.allCases.filter(\.onByDefault)); SensitiveKind.enabled = kinds }
-                } label: {
+                Button { showsKinds.toggle() } label: {
                     Image(systemName: "triangle.fill").font(.system(size: 7)).rotationEffect(.degrees(180))
                         .foregroundStyle(.white)
                         .frame(width: 28, height: 32)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(W.box))
+                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(showsKinds ? Color(white: 0.21) : W.box))
                         .contentShape(Rectangle())
                 }
-                .menuStyle(.button)
                 .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
                 .help("What Redact Sensitive Info looks for")
+                // A popover, not a menu: it stays open while kinds are switched on and off (Escape or a click outside
+                // closes it).
+                .popover(isPresented: $showsKinds, arrowEdge: .bottom) { kindsList }
             }
             if let result {
                 Text(result).font(.system(size: 12)).foregroundStyle(Color(white: 0.62))
             }
         }
         .onAppear { kinds = SensitiveKind.enabled }
+    }
+
+    private var kindsList: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Look For").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+            ForEach(SensitiveKind.allCases) { kind in
+                Toggle(kind.title, isOn: Binding(get: { kinds.contains(kind) }, set: { on in
+                    if on { kinds.insert(kind) } else { kinds.remove(kind) }
+                    SensitiveKind.enabled = kinds
+                }))
+                .toggleStyle(.checkbox)
+            }
+            Divider().padding(.vertical, 2)
+            HStack {
+                Button("Select All") { kinds = Set(SensitiveKind.allCases); SensitiveKind.enabled = kinds }
+                Button("Defaults") { kinds = Set(SensitiveKind.allCases.filter(\.onByDefault)); SensitiveKind.enabled = kinds }
+            }
+            .controlSize(.small)
+        }
+        .padding(14)
+        .frame(minWidth: 220, alignment: .leading)
     }
 
     private var summary: String {

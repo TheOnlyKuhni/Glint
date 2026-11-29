@@ -18,6 +18,18 @@ enum RedactMode: Int, CaseIterable {
     }
     /// Whether the Strength slider changes it.
     var hasStrength: Bool { self != .blackOut && self != .erase }
+
+    /// The strength that suits text `height` points tall (a text line's box, about the font size): pixelate's blocks
+    /// are about one letter big, and the blurs grow with the text the same way (see `RedactEffects.image`).
+    func fittingAmount(textHeight height: CGFloat) -> CGFloat {
+        let amount: CGFloat = switch self {
+        case .pixelate: (height * 0.7 - 8) / 22         // block = 8 + s × 22
+        case .blurSecure: (height * 0.5 - 6) / 14       // block = 6 + s × 14, then a blur as wide
+        case .blurSmooth: (height * 0.4 - 2) / 20       // sigma = 2 + s × 20
+        case .blackOut, .erase: 0.5
+        }
+        return min(max(amount, 0), 1)
+    }
     var symbol: String {
         switch self {
         case .pixelate: "checkerboard.rectangle"

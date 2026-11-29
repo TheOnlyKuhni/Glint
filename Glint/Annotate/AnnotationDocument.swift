@@ -18,10 +18,16 @@ final class AnnotationDocument {
     private(set) var expansion = BackgroundStyle.Insets()
     /// "Grow canvas": annotations past the screenshot widen the canvas; off, their outside parts are cut off.
     var expandsCanvas = Defaults[Prefs.annotateExpandCanvas] { didSet { if expandsCanvas != oldValue { updateExpansion() } } }
-    var selectedID: UUID? { didSet { if selectedID != nil { placedID = nil }; if selectedID != oldValue { onSelectionChange?() } } }
+    var selectedID: UUID? { didSet { if selectedID != nil { placedID = nil; redactGroup = [] }; if selectedID != oldValue { onSelectionChange?() } } }
     /// The object just placed while placed objects stay unselected (Settings): it shows no handles, but the toolbar's
     /// options still change it until something else is selected or drawn, the tool changes or the canvas is clicked.
-    @ObservationIgnored var placedID: UUID?
+    @ObservationIgnored var placedID: UUID? { didSet { if placedID != nil { redactGroup = [] } } }
+    /// The redactions Auto Redact just added: until the next click on the canvas (or a selection) the Redact options
+    /// change all of them, like the Counter tool's options change every counter.
+    @ObservationIgnored var redactGroup: [UUID] = []
+    /// The Strength the group was last given (a different slider value means the slider moved).
+    @ObservationIgnored private var redactGroupAmount: CGFloat = 0
+    var hasRedactGroup: Bool { !redactGroup.isEmpty && annotations.contains { redactGroup.contains($0.id) } }
     /// Lets the toolbar follow the selection (it shows the selected object's options).
     @ObservationIgnored var onSelectionChange: (() -> Void)?
     var editingTextID: UUID?
@@ -286,15 +292,39 @@ final class AnnotationDocument {
         }
         guard !boxes.isEmpty else { return 0 }
         checkpoint("Auto Redact")
-        annotations += boxes.map { box in
+        let added = boxes.map { box in
             var a = Annotation(kind: .redact, start: CGPoint(x: box.minX, y: box.minY), end: CGPoint(x: box.maxX, y: box.maxY),
                                color: color, thickness: thickness)
             a.variant = redactMode.rawValue
-            a.amount = redactAmount
+            a.amount = redactMode.fittingAmount(textHeight: box.height - 2)
             return a
         }
+        annotations += added
         selectedID = nil
+        placedID = nil
+        redactGroup = added.map(\.id)
+        redactGroupAmount = redactAmount
         return boxes.count
+    }
+
+    /// The Redact options for every redaction Auto Redact just added: a new mode gives each the strength that suits
+    /// its text; moving the Strength slider gives all of them its value.
+    private func applyStyleToRedactGroup() {
+        let amountMoved = redactAmount != redactGroupAmount
+        redactGroupAmount = redactAmount
+        checkpoint("Change Style")
+        var list = annotations
+        for i in list.indices where redactGroup.contains(list[i].id) {
+            let r = list[i].rect
+            if list[i].variant != redactMode.rawValue {
+                list[i].variant = redactMode.rawValue
+                list[i].amount = redactMode.fittingAmount(textHeight: r.height - 2)
+            } else if amountMoved {
+                list[i].amount = redactAmount
+            }
+            list[i].redactTextOnly = redactTextOnly ? true : nil
+        }
+        annotations = list
     }
 
     /// The text line under a point, if any (a little vertical slack for imprecise clicks).
@@ -430,6 +460,7 @@ final class AnnotationDocument {
 
     /// Applies the toolbar's color/thickness/size to the selected object (or the one just placed).
     func applyStyleToSelection() {
+        if styleTarget == nil, hasRedactGroup { applyStyleToRedactGroup(); return }
         guard var a = styleTarget, let index = annotations.firstIndex(where: { $0.id == a.id }) else { return }
         checkpoint("Change Style")
         a.color = color

@@ -583,6 +583,7 @@ final class AnnotationCanvasView: NSView, NSTextViewDelegate {
         stateBeforeDrag = doc.annotations
         doc.isInteracting = true
         doc.placedID = nil  // a new click ends the "just placed" object
+        doc.redactGroup = []  // and Auto Redact's group
         // "Inverse arrow direction" puts the head where the drag started; ⌥ flips the setting for this arrow.
         arrowAnchor = p
 

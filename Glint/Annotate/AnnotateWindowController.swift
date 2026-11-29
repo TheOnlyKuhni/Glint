@@ -951,7 +951,7 @@ extension AnnotateWindowController {
 
     /// Applies the sidebar's options to the selected object (the options shown are always the selection's).
     fileprivate func restyleSelection() {
-        if doc.styleTarget != nil || doc.editingTextID != nil { canvas.styleChanged() }
+        if doc.styleTarget != nil || doc.editingTextID != nil || doc.hasRedactGroup { canvas.styleChanged() }
     }
 }
 

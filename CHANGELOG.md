@@ -9,11 +9,21 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 - Auto Redact: the Redact tool's Redact Sensitive Info button covers email addresses, phone numbers, postal
   addresses, card numbers, IBANs, API keys and tokens, passwords, IP addresses and Social Security numbers found in
   the screenshot, in the chosen redact mode, as one undo step. The triangle next to it picks what is looked for (links
-  and faces are off by default), and the choice is remembered. Everything runs on the Mac
+  and faces are off by default) in a list that stays open while you pick, and the choice is remembered. Each
+  redaction's strength fits its text: pixelate's blocks are about one letter big, and the blurs grow with the text.
+  Until the next click on the canvas, changing the mode or strength changes all the redactions it just added.
+  Everything runs on the Mac
 
 ### Changed
 
 - New Forest background in the same soft style as the other landscape backgrounds
+- The first setting of the Redact, Crop, Resize and Add Image panels follows the panel's title directly, without a
+  line in between
+
+### Fixed
+
+- Restoring a capture from the Capture History whose card was still in Quick Access left the card where it was, so the
+  newest place in the stack still showed another capture. The card now moves to the newest place
 
 ## [1.1]
 

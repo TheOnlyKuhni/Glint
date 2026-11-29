@@ -71,12 +71,18 @@ final class QuickAccessManager {
 
     func show(_ item: CaptureItem) { _ = add(item) }
 
-    /// Restoring a capture (History, Restore Last Capture): one that's still showing isn't added a second time; the
-    /// stack comes back instead when it's tucked away or hidden.
+    /// Restoring a capture (History, Restore Last Capture): one that's still showing isn't added a second time; its
+    /// card moves to the newest place in the stack (where a new card would appear), and the stack comes back when it's
+    /// tucked away or hidden.
     func restore(_ item: CaptureItem) {
-        guard isShowing(item.fileURL) else { show(item); return }
+        guard let index = entries.firstIndex(where: { $0.item.fileURL == item.fileURL }) else { show(item); return }
+        let moves = index != entries.count - 1
+        if moves { entries.append(entries.remove(at: index)) }
         if isHidden { toggleVisibility() }
-        if isCollapsed { expand() } else { restartTimers() }
+        if isCollapsed { expand() } else {
+            restartTimers()
+            if moves { layout(appearing: nil, springy: true); updateLevels() }
+        }
     }
 
     /// Shows the capture and opens it in its editor right away (the "Open Annotate tool" after-capture action).
