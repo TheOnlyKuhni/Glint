@@ -6,6 +6,15 @@
     <description>Glint updates</description>
     <language>en</language>
     <item>
+      <title>Version 1.1</title>
+      <pubDate>Sat, 28 Nov 2026 17:01:19 +0000</pubDate>
+      <sparkle:version>5</sparkle:version>
+      <sparkle:shortVersionString>1.1</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <sparkle:releaseNotesLink>https://github.com/TheOnlyKuhni/Glint/releases/tag/v1.1</sparkle:releaseNotesLink>
+      <enclosure url="https://github.com/TheOnlyKuhni/Glint/releases/download/v1.1/Glint-1.1.zip" type="application/octet-stream" sparkle:edSignature="K79lVk7ZcYZ9FLHSAFn5R0nwOE3eRXOoYDlrET9BguoB+gF6w/fiuxqtwBUzetWc3y4F7miQHIN29KC7G2RJAw==" length="14431351"/>
+    </item>
+    <item>
       <title>Version 1.0</title>
       <pubDate>Sat, 14 Nov 2026 01:45:00 +0000</pubDate>
       <sparkle:version>4</sparkle:version>
