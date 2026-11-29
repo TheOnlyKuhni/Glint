@@ -42,6 +42,9 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
     /// Resize: the flattened screenshot the new size is made from, and the preview's state.
     fileprivate var resizeSource: CGImage?
     fileprivate var resizePreviewPending = false
+    /// Resize › Enhance: the enhancement being made, and whether Resize waits for it to finish.
+    fileprivate var enhanceTask: Task<Void, Never>?
+    fileprivate var appliesWhenEnhanced = false
     fileprivate var estimateGeneration = 0
     /// The mode rail's choice. Crop and Resize go back to the mode before them.
     let editorModel = AnnotateEditorModel()
@@ -1126,6 +1129,33 @@ extension AnnotateWindowController {
         let result = state.resizeIsIdentity ? nil : state.renderResized(source)
         doc.showPreview(result)
         estimateFileSize(result ?? source, current: false)
+        enhanceTask?.cancel()
+        enhanceTask = nil
+        state.enhanceProgress = nil
+        // Enhance (enlarging only): the smooth picture first, the enhanced one when it's ready.
+        let out = state.outputPixels
+        guard state.resampling == .enhance, result != nil, out.width > CGFloat(source.width) || out.height > CGFloat(source.height) else {
+            if appliesWhenEnhanced { appliesWhenEnhanced = false; endResize(apply: true) }
+            return
+        }
+        state.enhanceProgress = 0
+        enhanceTask = Task { [weak self, weak state] in
+            do {
+                let enhanced = try await SuperResolution.upscale(source, to: out) { p in
+                    Task { @MainActor in if state?.enhanceProgress != nil { state?.enhanceProgress = p } }
+                }
+                guard !Task.isCancelled, let self, let state, self.resize === state else { return }
+                state.enhanceProgress = nil
+                self.doc.showPreview(enhanced)
+                self.estimateFileSize(enhanced, current: false)
+            } catch {
+                guard !Task.isCancelled, let self, let state, self.resize === state else { return }
+                glintLog("enhance failed: \(error)")
+                state.enhanceProgress = nil
+                NSSound.beep()
+            }
+            if self?.appliesWhenEnhanced == true { self?.appliesWhenEnhanced = false; self?.endResize(apply: true) }
+        }
     }
 
     /// The file size an image would have in the export format (on a background queue; only the latest one counts).
@@ -1149,9 +1179,14 @@ extension AnnotateWindowController {
 
     private func endResize(apply: Bool) {
         guard let state = resize else { return }
+        // The preview may still be on its way.
+        if apply, !state.resizeIsIdentity, state.enhanceProgress == nil, resizePreviewPending || !doc.isShowingPreview { updateResizePreview() }
+        // Resize while Enhance is still working: it finishes first.
+        if apply, state.enhanceProgress != nil { appliesWhenEnhanced = true; return }
+        appliesWhenEnhanced = false
+        enhanceTask?.cancel()
+        enhanceTask = nil
         if apply, !state.resizeIsIdentity {
-            // The preview may still be on its way.
-            if resizePreviewPending || !doc.isShowingPreview { updateResizePreview() }
             doc.keepPreview(name: "Resize")
         } else {
             doc.showPreview(nil)
@@ -1343,9 +1378,11 @@ extension AnnotateWindowController {
         if let t = query["transform"] {
             transformImage(["left": .rotateLeft, "h": .flipHorizontal, "v": .flipVertical][t] ?? .rotateRight)
         }
+        if query["resize"] == "1", resize == nil { beginResize() }
         if let state = resize {
             if let f = query["scale"].flatMap(Double.init) { state.setScale(CGFloat(f)) }
             if query["sharp"] == "1" { state.resampling = .sharp }
+            if query["enhance"] == "1" { state.resampling = .enhance }
         }
         if let state = crop {
             if let p = query["pad"].flatMap(Double.init) { let v = CGFloat(p); state.padding = CropState.Padding(top: v, left: v, bottom: v, right: v) }

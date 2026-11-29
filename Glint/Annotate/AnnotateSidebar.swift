@@ -1188,9 +1188,20 @@ private struct ResizePanel: View {
                     }
 
                     SidebarSection("Pixels") {
-                        ChoiceButtons(titles: CropState.Resampling.allCases.map(\.title),
-                                      selected: CropState.Resampling.allCases.firstIndex(of: state.resampling) ?? 0,
-                                      helps: CropState.Resampling.allCases.map(\.help)) { state.resampling = CropState.Resampling.allCases[$0] }
+                        let choices = CropState.Resampling.available
+                        ChoiceButtons(titles: choices.map(\.title), selected: choices.firstIndex(of: state.resampling) ?? 0,
+                                      helps: choices.map(\.help)) { state.resampling = choices[$0] }
+                        if state.resampling == .enhance {
+                            if let p = state.enhanceProgress {
+                                HStack(spacing: 8) {
+                                    ProgressView(value: p).controlSize(.small)
+                                    Text("Enhancing…").font(.system(size: 12)).foregroundStyle(Color(white: 0.62))
+                                }
+                            } else if state.outputScaleX <= 1 && state.outputScaleY <= 1 {
+                                Text("Enhance works when enlarging; making it smaller uses Smooth.")
+                                    .font(.system(size: 12)).foregroundStyle(Color(white: 0.62)).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
                     }
 
                 }

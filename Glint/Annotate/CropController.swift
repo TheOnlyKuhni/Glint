@@ -140,14 +140,28 @@ final class CropState {
     // Resize mode.
     /// How pixels are made when the size changes.
     enum Resampling: String, CaseIterable {
-        case smooth, sharp
-        var title: String { self == .smooth ? "Smooth" : "Sharp" }
-        var help: String {
-            self == .smooth ? "Blends pixels: best for photos and for making screenshots smaller"
-                            : "Keeps every pixel crisp, no blur: best for interfaces and pixel art scaled up 2× or 3×"
+        case smooth, sharp, enhance
+        var title: String {
+            switch self {
+            case .smooth: "Smooth"
+            case .sharp: "Sharp"
+            case .enhance: "Enhance"
+            }
         }
+        var help: String {
+            switch self {
+            case .smooth: "Blends pixels: best for photos and for making screenshots smaller"
+            case .sharp: "Keeps every pixel crisp, no blur: best for interfaces and pixel art scaled up 2× or 3×"
+            case .enhance: "Enlarges with Apple's super-resolution model, which adds detail instead of blurring: best for small or blurry "
+                + "screenshots and photos. Works on this Mac, takes a few seconds"
+            }
+        }
+        /// The choices this Mac offers (Enhance needs macOS 26 and a Mac that runs the model).
+        static var available: [Resampling] { SuperResolution.isAvailable ? allCases : [.smooth, .sharp] }
     }
     var resampling: Resampling = .smooth
+    /// Enhance: 0…1 while the enhanced picture is being made, nil otherwise.
+    var enhanceProgress: Double?
     /// Add Canvas (Crop): room added around the kept area (pixels), nothing scaled; filled with `fill`.
     var padding = Padding()
     /// Add Canvas: one value for every side.
@@ -533,6 +547,7 @@ final class CropState {
         let out = outputPixels
         let w = Int(out.width), h = Int(out.height)
         guard w > 0, h > 0, let ctx = ImageProcessing.context(width: w, height: h, colorSpace: image.colorSpace) else { return nil }
+        // Enhance shows a smooth version until the enhanced one is ready.
         ctx.interpolationQuality = resampling == .sharp ? .none : .high
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         return ctx.makeImage()

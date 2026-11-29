@@ -19,6 +19,9 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 - ⌘-click objects in Annotate to select several: they move, change style and are deleted together; ⌘-click a
   selected one to take it out again
 
+- Resize › Pixels › Enhance (macOS 26 and later): enlarges a screenshot with Apple's super-resolution model, which adds
+  detail instead of blurring. It runs on the Mac; macOS downloads the model from Apple the first time
+
 ### Changed
 
 - New Forest background in the same soft style as the other landscape backgrounds
