@@ -30,9 +30,9 @@ struct VideoEditorContent: View {
     static let timelineHeight: CGFloat = 258
     /// With captions, the timeline grows by their track.
     static let captionTrackHeight: CGFloat = 34
-    /// The window's smallest height: the 28pt title bar and the head bar, the rail's icons (12 + 8 × 34 + 9 gaps of
+    /// The window's smallest height: the 28pt title bar and the head bar, the rail's icons (12 + 9 × 34 + 10 gaps of
     /// 14 + the 34pt scissors + 14) and the whole timeline, so nothing under the video gets cut off.
-    static let minWindowHeight: CGFloat = 28 + EditorHeadBar.height + 458 + timelineHeight
+    static let minWindowHeight: CGFloat = 28 + EditorHeadBar.height + 506 + timelineHeight
 
     var body: some View {
         VStack(spacing: 0) {
@@ -64,7 +64,93 @@ struct VideoEditorContent: View {
             .frame(height: Self.timelineHeight + (project.edit.captions.isEmpty ? 0 : Self.captionTrackHeight))
         }
         .background(W.base)
+        // Enhance at work: everything waits under a blur, with the progress in the middle.
+        .overlay { if let p = project.enhanceProgress { EnhanceOverlay(progress: p, cancel: project.cancelEnhance) } }
         .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Covers the editor while Enhance makes the enhanced video: blurred, with what's happening, a progress bar and Cancel.
+private struct EnhanceOverlay: View {
+    let progress: Double
+    let cancel: () -> Void
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+            Color.black.opacity(0.35)
+            VStack(spacing: 14) {
+                Image(systemName: "wand.and.sparkles").font(.system(size: 30, weight: .medium)).foregroundStyle(.white)
+                Text("Enhancing the video…").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                ProgressView(value: progress).frame(width: 280).tint(W.blue)
+                Text("\(Int((progress * 100).rounded()))%  ·  The editor is ready again when it's done.")
+                    .font(.system(size: 12.5)).foregroundStyle(Color(white: 0.75)).monospacedDigit()
+                Button("Cancel", action: cancel).padding(.top, 4).help("Stop enhancing; the video stays as it was")
+            }
+            .padding(28)
+            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.45)))
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {}  // takes every click: nothing underneath can be used meanwhile
+    }
+}
+
+/// Enhance: more frames per second (made between the recorded ones) and a sharper picture at twice the size. Pressing
+/// Enhance Video makes an enhanced copy once; the preview, timeline and export then use it.
+private struct VideoEnhanceInspector: View {
+    @ObservedObject var project: VideoProject
+    @State private var choice = VideoEnhance()
+    private static let rates = [60, 120]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            EditorPanelTitle(title: "Enhance", subtitle: VideoEditorState.Section.enhance.subtitle)
+            VStack(alignment: .leading, spacing: 8) {
+                EditorSubheading("Frame rate")
+                let rates = Self.rates.filter { $0 > project.recordedRate }
+                ChoiceButtons(titles: ["\(project.recordedRate) fps"] + rates.map { "\($0) fps" },
+                              selected: choice.frameRate.flatMap { rates.firstIndex(of: $0).map { $0 + 1 } } ?? 0,
+                              disabled: FrameInterpolator.isAvailable ? [] : Set(rates.indices.map { $0 + 1 }),
+                              helps: ["The recording's own frames"] + rates.map { "Frames made between the recorded ones, for smoother motion (\($0) fps)" }) { i in
+                    choice.frameRate = i == 0 ? nil : rates[i - 1]
+                }
+                if !FrameInterpolator.isAvailable {
+                    Text("More frames need macOS 15.4 or later.").font(.system(size: 12)).foregroundStyle(Color(white: 0.55))
+                }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                EditorSubheading("Resolution")
+                ChoiceButtons(titles: ["Original", "2× Sharper"], selected: choice.upscale ? 1 : 0,
+                              disabled: SuperResolution.isAvailable ? [] : [1],
+                              helps: ["The recording's own size", "Twice the size, sharpened by an AI upscaler (Real-ESRGAN): small text and details look crisp"]) {
+                    choice.upscale = $0 == 1
+                }
+            }
+            if let applied = project.edit.enhance, !applied.isEmpty {
+                InfoBox { Text("This video is enhanced: \(applied.summary).") }
+            }
+            if choice != (project.edit.enhance ?? VideoEnhance()) {
+                if !choice.isEmpty {
+                    Text(estimateText).font(.system(size: 12)).foregroundStyle(Color(white: 0.55)).fixedSize(horizontal: false, vertical: true)
+                }
+                Button { project.enhance(choice) } label: {
+                    Text(choice.isEmpty ? "Remove Enhancement" : "Enhance Video").font(.system(size: 13.5, weight: .semibold))
+                        .frame(maxWidth: .infinity).frame(height: 32)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(choice.isEmpty ? Color(white: 0.22) : W.blue))
+                        .foregroundStyle(.white)
+                }
+                .buttonStyle(HoverButtonStyle())
+                .help(choice.isEmpty ? "Go back to the recording's own frames" : "Make the enhanced video; the editor waits until it's done")
+            }
+        }
+        .onAppear { choice = project.edit.enhance ?? VideoEnhance() }
+        .onChange(of: project.edit.enhance) { _, e in choice = e ?? VideoEnhance() }
+    }
+
+    private var estimateText: String {
+        let seconds = VideoEnhancer.estimate(frames: project.recordedFrames, size: project.sourceSize, enhance: choice)
+        let time = seconds < 60 ? "under a minute" : seconds < 120 ? "about a minute" : "about \(Int((seconds / 60).rounded())) minutes"
+        return "Takes \(time) on this Mac. The editor waits until it's done; the result is kept, so it's made only once."
     }
 }
 
@@ -280,6 +366,7 @@ extension VideoEditorState.Section {
         case .camera: "The webcam picture recorded with the screen."
         case .background: "Put the video on a backdrop, with padding, shadow and round corners."
         case .filters: "Give the video a color look, or the whole frame with its background."
+        case .enhance: "A sharper picture and smoother motion, made on this Mac."
         case .animation: "How zooms move, and the motion blur while they do."
         }
     }
@@ -293,6 +380,7 @@ extension VideoEditorState.Section {
         case .camera: "Camera"
         case .background: "Background"
         case .filters: "Filters"
+        case .enhance: "Enhance"
         case .animation: "Animation"
         }
     }
@@ -306,6 +394,7 @@ extension VideoEditorState.Section {
         case .camera: Image(systemName: "video.fill").font(.system(size: 14))
         case .background: Image(systemName: "photo.fill").font(.system(size: 15))
         case .filters: Image(systemName: "camera.filters").font(.system(size: 15))
+        case .enhance: Image(systemName: "wand.and.sparkles").font(.system(size: 15))
         case .animation: MotionGlyph().frame(width: 20, height: 14)
         }
     }
@@ -356,6 +445,7 @@ private struct VideoInspector: View {
                     case .captions: CaptionsInspector(project: project, state: state, actions: actions)
                     case .background: VideoBackgroundInspector(project: project)
                     case .filters: VideoFilterInspector(project: project, state: state)
+                    case .enhance: VideoEnhanceInspector(project: project)
                     case .animation: AnimationInspector(project: project)
                     }
                 }

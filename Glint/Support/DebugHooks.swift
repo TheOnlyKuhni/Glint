@@ -24,6 +24,7 @@ import ScreenCaptureKit
 ///     glint://debug-settings?pane=screenshots   (a Settings pane)
 ///     glint://debug-history   (opens the Capture History)
 ///     glint://debug-open?path=   (a video in the video editor)
+///     glint://debug-enhance?fps=60&up=1   (the frontmost video edit enhanced)
 ///     glint://debug-export?path=/tmp/x.mp4&fps=60   (the frontmost video edit exported)
 ///     glint://debug-video-frame?path=/tmp/f.png&t=0.5   (a frame of the frontmost video edit, rendered like the export)
 ///     glint://debug-support-note   (the 50th-capture support note, right away)
@@ -73,6 +74,12 @@ enum DebugHooks {
             VideoEditorWindowController.open(url: URL(fileURLWithPath: path))
             return true
         }
+        if command == "debug-enhance" {
+            // The frontmost video editor's Enhance (fps: frame rate, up=1: 2× sharper; none: remove).
+            guard let editor = NSApp.orderedWindows.compactMap({ $0.windowController as? VideoEditorWindowController }).first else { return true }
+            editor.project.enhance(VideoEnhance(frameRate: query["fps"].flatMap(Int.init), upscale: query["up"] == "1"))
+            return true
+        }
         if command == "debug-export", let path = query["path"] {
             // The frontmost video editor's edit exported (fps: frames per second), copied to `path`.
             guard let editor = NSApp.orderedWindows.compactMap({ $0.windowController as? VideoEditorWindowController }).first else { return true }
@@ -80,7 +87,7 @@ enum DebugHooks {
             Task {
                 let start = Date()
                 do {
-                    let url = try await VideoExporter.export(project: project, scale: 1, quality: 2, includeAudio: false, frameRate: rate) { _ in }
+                    let url = try await VideoExporter.export(project: project, scale: CGFloat(Double(query["scale"] ?? "") ?? 1), quality: 2, includeAudio: false, frameRate: rate) { _ in }
                     try? FileManager.default.removeItem(atPath: path)
                     try FileManager.default.copyItem(at: url, to: URL(fileURLWithPath: path))
                     glintLog("debug export: \(path) in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")

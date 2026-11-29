@@ -152,11 +152,11 @@ final class CropState {
             switch self {
             case .smooth: "Blends pixels: best for photos and for making screenshots smaller"
             case .sharp: "Keeps every pixel crisp, no blur: best for interfaces and pixel art scaled up 2× or 3×"
-            case .enhance: "Enlarges with Apple's super-resolution model, which adds detail instead of blurring: best for small or blurry "
-                + "screenshots and photos. Works on this Mac, takes a few seconds"
+            case .enhance: "Enlarges with an AI upscaler (Real-ESRGAN) that adds detail instead of blurring: best for small or blurry "
+                + "screenshots and photos. Runs on this Mac and takes a few seconds"
             }
         }
-        /// The choices this Mac offers (Enhance needs macOS 26 and a Mac that runs the model).
+        /// The choices offered (Enhance needs its model in the app).
         static var available: [Resampling] { SuperResolution.isAvailable ? allCases : [.smooth, .sharp] }
     }
     var resampling: Resampling = .smooth

@@ -19,8 +19,11 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 - ⌘-click objects in Annotate to select several: they move, change style and are deleted together; ⌘-click a
   selected one to take it out again
 
-- Resize › Pixels › Enhance (macOS 26 and later): enlarges a screenshot with Apple's super-resolution model, which adds
-  detail instead of blurring. It runs on the Mac; macOS downloads the model from Apple the first time
+- Resize › Pixels › Enhance: enlarges a screenshot with an AI upscaler (Real-ESRGAN, bundled, runs on the Mac on every
+  supported macOS), which adds detail instead of blurring
+- Video editor › Enhance: smoother motion (60 or 120 fps, frames made between the recorded ones) and a sharper picture
+  at twice the size. Enhance Video makes an enhanced copy once while the editor waits (blurred, with progress and
+  Cancel); then the preview, the timeline and the export use it, and the export offers the 2× size
 
 - Video export › Frame Rate: the recording's own rate, common lower ones (fewer frames, smaller file), higher ones up to
   120 fps made with Apple's frame interpolation (macOS 15.4 and later), or a custom number

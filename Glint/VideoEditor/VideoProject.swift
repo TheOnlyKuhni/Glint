@@ -237,6 +237,8 @@ struct VideoEdit: Equatable, Codable {
     var showCaptions = true
     /// What the segments' filters cover: the video, or the whole frame with the background.
     var filterScope: ImageFilter.Scope = .content
+    /// Enhance: the video's frames come from an enhanced copy (sharper, more frames per second).
+    var enhance: VideoEnhance?
 }
 
 extension VideoEdit {
@@ -249,7 +251,8 @@ extension VideoEdit {
                   cursor: c.value(.cursor, or: d.cursor), keystrokes: c.value(.keystrokes, or: d.keystrokes), camera: c.value(.camera, or: d.camera),
                   cameraLayouts: c.value(.cameraLayouts, or: d.cameraLayouts), removedEvents: c.value(.removedEvents, or: d.removedEvents),
                   captions: c.value(.captions, or: d.captions), captionStyle: c.value(.captionStyle, or: d.captionStyle),
-                  showCaptions: c.value(.showCaptions, or: d.showCaptions), filterScope: c.value(.filterScope, or: d.filterScope))
+                  showCaptions: c.value(.showCaptions, or: d.showCaptions), filterScope: c.value(.filterScope, or: d.filterScope),
+                  enhance: try? c.decodeIfPresent(VideoEnhance.self, forKey: .enhance))
     }
 }
 
@@ -263,8 +266,75 @@ final class VideoProject: ObservableObject {
     /// Frames per second on average (fewer than `frameRate` where the screen stood still).
     private(set) var averageFrameRate: Double = 30
     private(set) var hasAudio = false
+    /// Enhance: the enhanced copy the frames come from (the sound stays the recording's), its frame rate, and the
+    /// recording's own rate.
+    private(set) var enhancedAsset: AVURLAsset?
+    private var recordedFrameRate: (peak: Double, average: Double) = (30, 30)
+    /// 0…1 while Enhance makes the enhanced copy (the editor waits), nil otherwise.
+    @Published var enhanceProgress: Double?
+    private var enhanceTask: Task<Void, Never>?
 
-    @Published var edit = VideoEdit() { didSet { if edit != oldValue { changed() } } }
+    @Published var edit = VideoEdit() {
+        didSet {
+            if edit.enhance != oldValue.enhance { syncEnhancement() }
+            if edit != oldValue { changed() }
+        }
+    }
+
+    /// The frames' source and rate follow the edit's Enhance (also on undo): its copy when it exists.
+    private func syncEnhancement() {
+        if let e = edit.enhance, !e.isEmpty {
+            let file = VideoEnhancer.file(for: url, enhance: e)
+            if FileManager.default.fileExists(atPath: file.path) {
+                if enhancedAsset?.url != file { enhancedAsset = AVURLAsset(url: file) }
+                if let rate = e.frameRate, Double(rate) > recordedFrameRate.peak {
+                    frameRate = Double(rate); averageFrameRate = Double(rate)
+                } else {
+                    (frameRate, averageFrameRate) = recordedFrameRate
+                }
+                return
+            }
+        }
+        enhancedAsset = nil
+        (frameRate, averageFrameRate) = recordedFrameRate
+    }
+
+    /// Enhance: makes the enhanced copy (unless it's there from before), then the edit uses it (one undo step). The
+    /// editor waits meanwhile (`enhanceProgress`); `cancel` stops it.
+    func enhance(_ e: VideoEnhance) {
+        guard enhanceTask == nil else { return }
+        guard !e.isEmpty else { edit.enhance = nil; return }
+        let file = VideoEnhancer.file(for: url, enhance: e)
+        if FileManager.default.fileExists(atPath: file.path) { edit.enhance = e; return }
+        enhanceProgress = 0
+        let asset = self.asset, rate = recordedRate
+        enhanceTask = Task { [weak self] in
+            do {
+                try await VideoEnhancer.run(asset: asset, enhance: e, sourceRate: rate, to: file) { p in
+                    Task { @MainActor in if self?.enhanceProgress != nil { self?.enhanceProgress = p } }
+                }
+                guard let self else { return }
+                self.enhanceTask = nil
+                self.enhanceProgress = nil
+                self.edit.enhance = e
+            } catch {
+                guard let self else { return }
+                if !(error is CancellationError) { glintLog("enhance video failed: \(error)"); NSSound.beep() }
+                self.enhanceTask = nil
+                self.enhanceProgress = nil
+            }
+        }
+    }
+
+    func cancelEnhance() { enhanceTask?.cancel() }
+
+    /// The recording's own frame rate (what Enhance starts from), and about how many frames it has.
+    var recordedRate: Int {
+        Int(min(recordedFrameRate.average > 65 ? recordedFrameRate.peak : min(recordedFrameRate.peak, 60), 120).rounded())
+    }
+    var recordedFrames: Double { sourceDuration * min(recordedFrameRate.average, Double(recordedRate)) }
+
+    var isEnhancing: Bool { enhanceProgress != nil }
     /// A Studio Mode recording's pointer, keys and camera (nil for ordinary recordings).
     private(set) var studio: StudioRecording?
     /// Split screen's "Auto color" bars, found once per video (`autoBarsColorIfNeeded`).
@@ -445,11 +515,13 @@ final class VideoProject: ObservableObject {
         let fastest = minFrame.isValid && minFrame.seconds > 0 ? 1 / minFrame.seconds : 0
         frameRate = min(max(Double(rate), fastest, 10), 120)
         averageFrameRate = Double(rate)
+        recordedFrameRate = (frameRate, averageFrameRate)
         hasAudio = !(try await asset.loadTracks(withMediaType: .audio)).isEmpty
         sourceDuration = duration
         clips = [VideoClip(start: 0, end: duration)]
         committed = edit
         loaded = true
+        syncEnhancement()
     }
 
     /// The edited length (the clips one after another).
@@ -798,7 +870,8 @@ final class VideoProject: ObservableObject {
     /// The edit as a composition (clips back to back) plus the volume.
     func makeComposition() async throws -> (AVMutableComposition, AVMutableAudioMix?) {
         let composition = AVMutableComposition()
-        let videoTracks = try await asset.loadTracks(withMediaType: .video)
+        // The picture from the enhanced copy when there is one; the sound always from the recording.
+        let videoTracks = try await (enhancedAsset ?? asset).loadTracks(withMediaType: .video)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
         guard let source = videoTracks.first,
               let video = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
@@ -964,16 +1037,24 @@ nonisolated final class VideoFrameRenderer: @unchecked Sendable {
         return (now, Double(abs(next.width - now.width) + abs(next.minX - now.minX) + abs(next.minY - now.minY)) * 60)
     }
 
-    func render(_ source: CIImage, camera: CIImage? = nil, time: Double) -> CIImage {
+    func render(_ frame: CIImage, camera: CIImage? = nil, time: Double) -> CIImage {
         lock.lock()
         let s = settings
         if base == nil { makeLayers(s) }
         let base = self.base, mask = self.mask, backdropImage = self.backdropImage
         lock.unlock()
+        // An enhanced (larger) frame takes the recording's size in the layout; Core Image joins this scale with the
+        // later ones, so a bigger export keeps its extra detail.
+        var sized = frame
+        if s.sourceSize.width > 0, abs(frame.extent.width - s.sourceSize.width) > 1 {
+            let k = s.sourceSize.width / frame.extent.width
+            sized = frame.transformed(by: CGAffineTransform(translationX: -frame.extent.minX, y: -frame.extent.minY))
+                .transformed(by: CGAffineTransform(scaleX: k, y: k))
+        }
 
         // Filters: the segment's look, on the video itself (here) or on the finished frame (at the end).
         let filter = s.filters.last { time >= $0.start - 0.0001 && time < $0.end + 0.0001 }?.filter
-        let source = filter != nil && s.filterScope == .content ? filter!.apply(source) : source
+        let source = filter != nil && s.filterScope == .content ? filter!.apply(sized) : sized
         // Zoom: crop around the center and scale back up to the video's size.
         var video = source.transformed(by: CGAffineTransform(translationX: -source.extent.minX, y: -source.extent.minY))
         let w = s.sourceSize.width, h = s.sourceSize.height
@@ -1039,7 +1120,7 @@ nonisolated final class VideoFrameRenderer: @unchecked Sendable {
                 : output.applyingFilter("CIDissolveTransition", parameters: [kCIInputTargetImageKey: frame, kCIInputTimeKey: Double(amount)])
         }
         if let filter, s.filterScope == .everything { output = filter.apply(output) }
-        if s.outputScale < 0.999 { output = output.transformed(by: CGAffineTransform(scaleX: s.outputScale, y: s.outputScale)) }
+        if abs(s.outputScale - 1) > 0.001 { output = output.transformed(by: CGAffineTransform(scaleX: s.outputScale, y: s.outputScale)) }
         let size = CGSize(width: (s.canvasSize.width * s.outputScale / 2).rounded() * 2, height: (s.canvasSize.height * s.outputScale / 2).rounded() * 2)
         return output.cropped(to: CGRect(origin: .zero, size: size))
     }

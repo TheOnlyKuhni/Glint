@@ -270,6 +270,10 @@ private final class ExportModel: ObservableObject {
     var resolutions: [(title: String, scale: CGFloat)] {
         let size = project.renderSize
         var list: [(String, CGFloat)] = [("Original (\(Int(size.width)) × \(Int(size.height)))", 1)]
+        // Enhanced to twice the size: that size is offered too, with its detail.
+        if project.edit.enhance?.upscale == true {
+            list.insert(("2× Sharper (\(Int((size.width).rounded()) * 2) × \(Int((size.height).rounded()) * 2))", 2), at: 0)
+        }
         for height in [2160.0, 1440, 1080, 720, 480] where height < size.height - 1 {
             let scale = height / size.height
             list.append(("\(Int(height))p (\(Int((size.width * scale / 2).rounded() * 2)) × \(Int(height)))", scale))

@@ -469,5 +469,7 @@ Glint is released under the [MIT License](LICENSE).
 
 - [Sparkle](https://sparkle-project.org) for updates (MIT-style license, see
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (realesr-general-x4v3, BSD 3-Clause, see
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)), converted to Core ML, for Enhance in Resize and the video editor.
 - Icons in the app are Apple's [SF Symbols](https://developer.apple.com/sf-symbols/), loaded from macOS at runtime
   and used under Apple's terms for apps on Apple platforms.

@@ -5,7 +5,7 @@ import SwiftUI
 
 /// What the editor shows and where playback is (separate from the edit itself).
 final class VideoEditorState: ObservableObject {
-    enum Section: CaseIterable { case audio, camera, background, filters, cursor, keystrokes, captions, animation }
+    enum Section: CaseIterable { case audio, camera, background, filters, enhance, cursor, keystrokes, captions, animation }
     @Published var section: Section = .audio
     @Published var selectedZoom: UUID?
     /// The selected camera action (Studio Mode).
@@ -294,7 +294,7 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
         let previewScale = min(1, 1600 / max(split ? max(source.width, source.height) : source.width, 1))
         let settings = project.renderSettings(outputScale: previewScale, includeBackground: split)
         let renderSize = CGSize(width: (source.width * previewScale / 2).rounded() * 2, height: (source.height * previewScale / 2).rounded() * 2)
-        let key = "\(project.clips.map { "\($0.start)-\($0.end)" })|\(split ? "split \(renderSize)" : "")"
+        let key = "\(project.clips.map { "\($0.start)-\($0.end)" })|\(split ? "split \(renderSize)" : "")|\(project.edit.enhance?.summary ?? "")"
         let look = "\(split ? "\(project.background)|\(project.knowsAutoBarsColor)|" : "")\(project.zooms)|\(project.zoomAnimation)|\(project.motionBlur)|\(project.edit.cursor)|\(project.edit.keystrokes)|\(project.edit.camera)|\(project.cameraLayouts)|\(project.edit.removedEvents)|\(project.edit.captions.hashValue)|\(project.edit.captionStyle)|\(project.edit.showCaptions)"
         if !force, key == structureKey, let renderer, let item = player.currentItem, let composition = item.videoComposition {
             if look != renderKey {
@@ -572,6 +572,8 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Export
 
     fileprivate func showExport() {
+        // Enhance at work: the editor waits.
+        guard !project.isEnhancing else { NSSound.beep(); return }
         guard let window else { return }
         player.pause()
         state.isPlaying = false
@@ -595,6 +597,8 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
 
     /// Done: the edits go into the recording (Save), or without edits the editor just closes.
     func done() {
+        // Enhance at work: the editor waits.
+        guard !project.isEnhancing else { NSSound.beep(); return }
         if project.isEdited { save() } else { window?.performClose(nil) }
     }
 
@@ -640,6 +644,8 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func share(from anchor: NSView) {
+        // Enhance at work: the editor waits.
+        guard !project.isEnhancing else { NSSound.beep(); return }
         player.pause()
         state.isPlaying = false
         Task {
@@ -655,6 +661,8 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Closing
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // Closing while Enhance works stops it.
+        if project.isEnhancing { project.cancelEnhance() }
         guard project.isEdited else { return true }
         let alert = NSAlert()
         alert.messageText = "Do you want to save your changes before closing?"
