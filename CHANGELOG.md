@@ -22,8 +22,12 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 - Resize › Pixels › Enhance (macOS 26 and later): enlarges a screenshot with Apple's super-resolution model, which adds
   detail instead of blurring. It runs on the Mac; macOS downloads the model from Apple the first time
 
+- Video export › Frame Rate: the recording's own rate, common lower ones (fewer frames, smaller file), higher ones up to
+  120 fps made with Apple's frame interpolation (macOS 15.4 and later), or a custom number
+
 ### Changed
 
+- The video export's Audio setting is a checkbox, like the editors' other settings
 - New Forest background in the same soft style as the other landscape backgrounds
 - The first setting of the Redact, Crop, Resize and Add Image panels follows the panel's title directly, without a
   line in between

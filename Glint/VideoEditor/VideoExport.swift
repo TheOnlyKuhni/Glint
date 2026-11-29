@@ -29,7 +29,7 @@ enum VideoExportFormat: CaseIterable {
 /// from the one before), so the rate grows with the frame rate's 0.6th power instead of linearly.
 enum VideoBitrate {
     static func screen(size: CGSize, frameRate: Double, bitsPerPixel: Double) -> Double {
-        let fps = min(max(frameRate, 1), 60)
+        let fps = min(max(frameRate, 1), 120)
         return max(1_000_000, Double(size.width * size.height) * 30 * pow(fps / 30, 0.6) * bitsPerPixel)
     }
 }
@@ -43,33 +43,41 @@ enum VideoExporter {
         VideoBitrate.screen(size: size, frameRate: frameRate, bitsPerPixel: bitsPerPixel[min(max(quality, 0), 3)])
     }
 
-    static func estimatedBytes(project: VideoProject, scale: CGFloat, quality: Int, includeAudio: Bool) -> Double {
+    /// The rate a project plays at: its recording's, at most 60 (variable-rate screen recordings report up to 120).
+    static func sourceFrameRate(_ project: VideoProject) -> Int { Int(min(max(project.frameRate, 1), 60).rounded()) }
+
+    static func estimatedBytes(project: VideoProject, scale: CGFloat, quality: Int, includeAudio: Bool, frameRate: Int? = nil) -> Double {
         let size = project.renderSize
-        let bits = bitrate(size: CGSize(width: size.width * scale, height: size.height * scale), frameRate: project.frameRate, quality: quality)
+        let bits = bitrate(size: CGSize(width: size.width * scale, height: size.height * scale), frameRate: Double(frameRate ?? sourceFrameRate(project)), quality: quality)
             + (includeAudio && project.hasAudio ? 128_000 : 0)
         return bits * project.duration / 8
     }
 
-    /// Writes the export to a temporary file and returns it.
+    /// Writes the export to a temporary file and returns it. `frameRate` (nil: the recording's): lower drops frames,
+    /// higher adds frames made between the recorded ones (`FrameInterpolator`).
     static func export(project: VideoProject, scale: CGFloat, quality: Int, includeAudio: Bool, fileType: AVFileType = .mp4,
-                       progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+                       frameRate: Int? = nil, progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let (composition, mix) = try await project.makeComposition()
         let settings = project.renderSettings(outputScale: scale)
         let renderer = VideoFrameRenderer(settings)
         let size = CGSize(width: (settings.canvasSize.width * scale / 2).rounded() * 2, height: (settings.canvasSize.height * scale / 2).rounded() * 2)
+        let source = sourceFrameRate(project), target = frameRate ?? source
+        let interpolates = target > source && FrameInterpolator.isAvailable
         let videoComposition = try await VideoFrameRenderer.videoComposition(for: composition, renderer: renderer, renderSize: size,
-                                                                             frameRate: project.frameRate)
+                                                                             frameRate: Double(interpolates ? source : min(target, source)))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("glint-export-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let name = project.url.deletingPathExtension().lastPathComponent
         let url = folder.appendingPathComponent(name).appendingPathExtension(fileType == .mov ? "mov" : "mp4")
         try await write(composition: composition, videoComposition: videoComposition, audioMix: includeAudio ? mix : nil, size: size, fileType: fileType,
-                        bitrate: bitrate(size: size, frameRate: project.frameRate, quality: quality), to: url, progress: progress)
+                        bitrate: bitrate(size: size, frameRate: Double(target), quality: quality),
+                        interpolateTo: interpolates ? target : nil, to: url, progress: progress)
         return url
     }
 
     private nonisolated static func write(composition: AVComposition, videoComposition: AVVideoComposition, audioMix: AVAudioMix?, size: CGSize, fileType: AVFileType,
-                                          bitrate: Double, to url: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+                                          bitrate: Double, interpolateTo targetRate: Int? = nil, to url: URL,
+                                          progress: @escaping @Sendable (Double) -> Void) async throws {
         let reader = try AVAssetReader(asset: composition)
         let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
         let duration = try await composition.load(.duration).seconds
@@ -87,6 +95,7 @@ enum VideoExporter {
         ])
         videoIn.expectsMediaDataInRealTime = false
         writer.add(videoIn)
+        let adaptor = targetRate == nil ? nil : AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoIn, sourcePixelBufferAttributes: nil)
 
         var audioPair: (AVAssetReaderAudioMixOutput, AVAssetWriterInput)?
         if !audioTracks.isEmpty {
@@ -106,9 +115,18 @@ enum VideoExporter {
         writer.startSession(atSourceTime: .zero)
 
         let box = UncheckedBox((reader, writer))
+        let interpolation = UncheckedBox((videoOut, adaptor))
+        let interpolator = targetRate == nil ? nil : FrameInterpolator(width: Int(size.width), height: Int(size.height))
+        if targetRate != nil, interpolator == nil { glintLog("export: frame interpolation unavailable, frames repeat") }
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
-                await pump(videoOut, into: videoIn, label: "video") { time in progress(min(time / max(duration, 0.01), 1)) }
+                if let targetRate, let adaptor = interpolation.value.1 {
+                    await pumpInterpolated(interpolation.value.0, into: adaptor, rate: targetRate, duration: duration, interpolator: interpolator) { time in
+                        progress(min(time / max(duration, 0.01), 1))
+                    }
+                } else {
+                    await pump(videoOut, into: videoIn, label: "video") { time in progress(min(time / max(duration, 0.01), 1)) }
+                }
             }
             if let (out, input) = audioPair {
                 group.addTask { await pump(out, into: input, label: "audio") { _ in } }
@@ -118,6 +136,50 @@ enum VideoExporter {
         if r.status == .failed { w.cancelWriting(); throw r.error ?? CocoaError(.fileReadUnknown) }
         await w.finishWriting()
         if w.status != .completed { throw w.error ?? CocoaError(.fileWriteUnknown) }
+    }
+
+    /// The video at `rate` frames per second, higher than the recording's: each output time gets the recorded frame at
+    /// it, or one made between the two recorded frames around it (the same recorded frame again when interpolation
+    /// isn't available or fails).
+    private nonisolated static func pumpInterpolated(_ output: AVAssetReaderOutput, into adaptor: AVAssetWriterInputPixelBufferAdaptor, rate: Int,
+                                                     duration: Double, interpolator: FrameInterpolator?, time: @escaping @Sendable (Double) -> Void) async {
+        let input = adaptor.assetWriterInput
+        var index = 0  // the next output frame
+        func outputTime(_ i: Int) -> CMTime { CMTime(value: CMTimeValue(i), timescale: CMTimeScale(rate)) }
+        func append(_ buffer: CVPixelBuffer, _ i: Int) async -> Bool {
+            while !input.isReadyForMoreMediaData { try? await Task.sleep(for: .milliseconds(2)) }
+            return adaptor.append(buffer, withPresentationTime: outputTime(i))
+        }
+        var previous: (buffer: CVPixelBuffer, time: Double)?
+        while let sample = output.copyNextSampleBuffer() {
+            guard let buffer = CMSampleBufferGetImageBuffer(sample) else { continue }
+            let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+            if let prev = previous {
+                // Output times from the previous recorded frame up to this one.
+                var phases: [Float] = [], indices: [Int] = []
+                while Double(index) / Double(rate) < t - 0.0001 {
+                    let phase = (Double(index) / Double(rate) - prev.time) / max(t - prev.time, 0.0001)
+                    if phase < 0.001 { if !(await append(prev.buffer, index)) { break } } else { phases.append(Float(phase)); indices.append(index) }
+                    index += 1
+                }
+                if !phases.isEmpty {
+                    let made = (try? await interpolator?.frames(between: prev.buffer, and: buffer, at: phases)) ?? []
+                    for (k, i) in indices.enumerated() {
+                        if !(await append(k < made.count ? made[k] : prev.buffer, i)) { break }
+                    }
+                }
+            }
+            previous = (buffer, t)
+            time(t)
+        }
+        // The last recorded frame fills the rest.
+        if let prev = previous {
+            while Double(index) / Double(rate) < max(duration, prev.time + 0.0001) - 0.0001 {
+                if !(await append(prev.buffer, index)) { break }
+                index += 1
+            }
+        }
+        input.markAsFinished()
     }
 
     /// Copies samples from a reader output to a writer input until the output runs dry.
@@ -178,6 +240,9 @@ private final class ExportModel: ObservableObject {
     let project: VideoProject
     @Published var format: VideoExportFormat
     @Published var resolution = 0
+    /// Frames per second (0: the recording's own), and the number typed for Custom.
+    @Published var frameRate = 0
+    @Published var customFrameRate = ""
     @Published var quality: Double = 2
     @Published var includeAudio: Bool
     @Published var exporting = false
@@ -207,8 +272,24 @@ private final class ExportModel: ObservableObject {
         return list
     }
 
+    var sourceRate: Int { VideoExporter.sourceFrameRate(project) }
+
+    /// The common rates other than the recording's: lower ones drop frames, higher ones (when this Mac can) add frames.
+    var frameRates: [Int] {
+        [120, 60, 50, 30, 25, 24, 15, 10].filter { $0 != sourceRate && ($0 < sourceRate || FrameInterpolator.isAvailable) }
+    }
+
+    /// The chosen rate: 0 (the recording's), a listed one, or -1 for Custom (the typed number, 1…120).
+    var chosenFrameRate: Int? {
+        if frameRate == -1, let n = Int(customFrameRate.trimmingCharacters(in: .whitespaces)), (1...120).contains(n) {
+            return n > sourceRate && !FrameInterpolator.isAvailable ? sourceRate : n
+        }
+        return frameRate > 0 ? frameRate : nil
+    }
+
     var estimate: String {
-        let bytes = VideoExporter.estimatedBytes(project: project, scale: resolutions[resolution].scale, quality: Int(quality.rounded()), includeAudio: includeAudio)
+        let bytes = VideoExporter.estimatedBytes(project: project, scale: resolutions[resolution].scale, quality: Int(quality.rounded()),
+                                                 includeAudio: includeAudio, frameRate: chosenFrameRate)
         return "~" + ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
     }
 
@@ -251,12 +332,13 @@ private final class ExportModel: ObservableObject {
 
     private func render(replace: Bool) {
         exporting = true
-        let scale = resolutions[resolution].scale, format = format
+        let scale = resolutions[resolution].scale, format = format, rate = chosenFrameRate
         Task {
             do {
                 // A GIF is made from a full-size movie, with the GIF settings.
                 let url = try await VideoExporter.export(project: project, scale: format == .gif ? 1 : scale, quality: format == .gif ? 3 : Int(quality.rounded()),
-                                                         includeAudio: format != .gif && includeAudio, fileType: format == .mov ? .mov : .mp4) { p in
+                                                         includeAudio: format != .gif && includeAudio, fileType: format == .mov ? .mov : .mp4,
+                                                         frameRate: format == .gif ? nil : rate) { p in
                     Task { @MainActor in self.progress = p }
                 }
                 if format != .gif, hasCaptions, saveSubtitles { writeSubtitles() }
@@ -294,6 +376,30 @@ private struct ExportSheetView: View {
                 .labelsHidden().padding(.top, 8)
                 .help("Pixel size of the exported video")
                 Divider().padding(.vertical, 14)
+                Text("Frame Rate").font(.system(size: 13, weight: .semibold))
+                Picker("", selection: $model.frameRate) {
+                    Text("Original (\(model.sourceRate) fps)").tag(0)
+                    Divider()
+                    ForEach(model.frameRates, id: \.self) { rate in
+                        Text(rate > model.sourceRate ? "\(rate) fps (smoother, adds frames)" : "\(rate) fps").tag(rate)
+                    }
+                    Divider()
+                    Text("Custom").tag(-1)
+                }
+                .labelsHidden().padding(.top, 8)
+                .help("Frames per second. Fewer make a smaller file; more than the recording's are made between its frames, so motion looks smoother")
+                if model.frameRate == -1 {
+                    HStack(spacing: 6) {
+                        TextField("30", text: $model.customFrameRate).textFieldStyle(.roundedBorder).frame(width: 64)
+                        Text("fps (1–120)").font(.system(size: 12)).foregroundStyle(.secondary)
+                    }
+                    .padding(.top, 8)
+                }
+                if (model.chosenFrameRate ?? 0) > model.sourceRate {
+                    Text("Glint adds frames between the recorded ones with Apple's frame interpolation; exporting takes longer.")
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+                }
+                Divider().padding(.vertical, 14)
                 HStack {
                     Text("Quality").font(.system(size: 13, weight: .semibold))
                     Spacer()
@@ -302,13 +408,12 @@ private struct ExportSheetView: View {
                 Slider(value: $model.quality, in: 0...3, step: 1).padding(.top, 8)
                     .help("Higher quality looks sharper and makes a bigger file")
                 Divider().padding(.vertical, 14)
-                HStack {
-                    Text("Audio").font(.system(size: 13, weight: .semibold))
-                    Spacer()
-                    Toggle("", isOn: $model.includeAudio).toggleStyle(.switch).controlSize(.small).labelsHidden()
-                        .disabled(!model.project.hasAudio)
-                        .help("Include the video's sound in the export")
-                }
+                Text("Audio").font(.system(size: 13, weight: .semibold))
+                Toggle(isOn: $model.includeAudio) { Text("Include sound").font(.system(size: 13)) }
+                    .toggleStyle(.checkbox)
+                    .disabled(!model.project.hasAudio)
+                    .help("Include the video's sound in the export")
+                    .padding(.top, 8)
                 if !model.project.hasAudio {
                     Text("There is no audio in your video.").font(.system(size: 11.5)).foregroundStyle(.secondary).padding(.top, 6)
                 }
