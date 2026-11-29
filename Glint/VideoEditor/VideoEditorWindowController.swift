@@ -5,7 +5,7 @@ import SwiftUI
 
 /// What the editor shows and where playback is (separate from the edit itself).
 final class VideoEditorState: ObservableObject {
-    enum Section: CaseIterable { case cursor, keystrokes, audio, captions, camera, background, filters, animation }
+    enum Section: CaseIterable { case audio, camera, background, filters, cursor, keystrokes, captions, animation }
     @Published var section: Section = .audio
     @Published var selectedZoom: UUID?
     /// The selected camera action (Studio Mode).
@@ -320,14 +320,15 @@ final class VideoEditorWindowController: NSWindowController, NSWindowDelegate {
                 let renderer = self.renderer ?? VideoFrameRenderer(settings)
                 renderer.update(settings)
                 self.renderer = renderer
+                // The preview plays at most 60 fps (the export keeps a 120 fps recording's frames).
                 let videoComposition = try await VideoFrameRenderer.videoComposition(for: composition, renderer: renderer,
-                                                                                     renderSize: renderSize, frameRate: project.frameRate)
+                                                                                     renderSize: renderSize, frameRate: min(project.frameRate, 60))
                 // The timeline's edited frames: the same video, rendered small.
                 let thumbnails = self.thumbnailRenderer ?? VideoFrameRenderer(thumbnailSettings())
                 thumbnails.update(thumbnailSettings())
                 self.thumbnailRenderer = thumbnails
                 let thumbnailComposition = try await VideoFrameRenderer.videoComposition(for: composition, renderer: thumbnails,
-                                                                                         renderSize: thumbnailSize, frameRate: project.frameRate)
+                                                                                         renderSize: thumbnailSize, frameRate: min(project.frameRate, 60))
                 guard !Task.isCancelled else { return }
                 editedFrames = (composition, thumbnailComposition)
                 timeline.setEditedSource(asset: composition, composition: thumbnailComposition)

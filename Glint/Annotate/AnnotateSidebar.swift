@@ -1110,7 +1110,7 @@ private struct ResizePanel: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    PanelTitle(title: "Resize", subtitle: "Make the whole screenshot bigger or smaller. Nothing is cut off or added: to keep only part of it or add room around it, use Crop.")
+                    PanelTitle(title: "Resize", subtitle: "Change the resolution by scaling down or up. A different width-to-height ratio squashes or stretches the image.")
 
                     SidebarSection("Size", first: true) {
                         HStack(spacing: 0) {

@@ -27,12 +27,22 @@ All notable changes to Glint are listed here. Versions follow [Semantic Versioni
 
 ### Changed
 
+- Video editor sections in a new order: Audio, Camera, Background, Filters, Cursor, Keystrokes, Captions, Animation
+- The timeline's Edited/Raw Frames button switches with one click; it and Every Frame light up on hover and bounce
+  when clicked
+- Shorter Resize description
 - The video export's Audio setting is a checkbox, like the editors' other settings
 - New Forest background in the same soft style as the other landscape backgrounds
 - The first setting of the Redact, Crop, Resize and Add Image panels follows the panel's title directly, without a
   line in between
 
 ### Fixed
+
+- Recordings made at 120 fps were exported at 60 fps (every second frame dropped), and exporting them at 120 fps
+  rebuilt the dropped frames by interpolation (slow, and worse than the real ones). They now export with all their
+  frames
+- Resize › Enhance: switching between Smooth, Sharp and Enhance could leave an earlier enhancement running, and its
+  progress bar jumped back and forth
 
 - Restoring a capture from the Capture History whose card was still in Quick Access left the card where it was, so the
   newest place in the stack still showed another capture. The card now moves to the newest place

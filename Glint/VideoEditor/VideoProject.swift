@@ -260,6 +260,8 @@ final class VideoProject: ObservableObject {
     private(set) var sourceDuration: Double = 0
     private(set) var sourceSize: CGSize = .zero
     private(set) var frameRate: Double = 30
+    /// Frames per second on average (fewer than `frameRate` where the screen stood still).
+    private(set) var averageFrameRate: Double = 30
     private(set) var hasAudio = false
 
     @Published var edit = VideoEdit() { didSet { if edit != oldValue { changed() } } }
@@ -442,6 +444,7 @@ final class VideoProject: ObservableObject {
         // Screen recordings have a variable frame rate (a tiny nominal rate): use the shortest frame interval.
         let fastest = minFrame.isValid && minFrame.seconds > 0 ? 1 / minFrame.seconds : 0
         frameRate = min(max(Double(rate), fastest, 10), 120)
+        averageFrameRate = Double(rate)
         hasAudio = !(try await asset.loadTracks(withMediaType: .audio)).isEmpty
         sourceDuration = duration
         clips = [VideoClip(start: 0, end: duration)]
@@ -1195,8 +1198,7 @@ nonisolated final class VideoFrameRenderer: @unchecked Sendable {
         composition.instructions = [GlintCompositionInstruction(timeRange: CMTimeRange(start: .zero, duration: duration), renderer: renderer,
                                                                 screenTrack: screen.trackID, cameraTrack: tracks.count > 1 ? tracks[1].trackID : nil)]
         composition.renderSize = renderSize
-        // At most 60 fps: variable-rate screen recordings report up to 120.
-        composition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(min(max(frameRate, 1), 60).rounded()))
+        composition.frameDuration = CMTime(value: 1, timescale: CMTimeScale(min(max(frameRate, 1), 120).rounded()))
         return composition
     }
 }

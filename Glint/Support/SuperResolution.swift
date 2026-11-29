@@ -22,9 +22,9 @@ enum SuperResolution {
     /// `image` enlarged to `size` pixels. `progress` gets 0…1 (the model's download, then the tiles).
     static func upscale(_ image: CGImage, to size: CGSize, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> CGImage {
         guard #available(macOS 26.0, *), isAvailable else { throw Failure.unavailable }
-        return try await Task.detached(priority: .userInitiated) {
-            try await run(image, size: size, progress: progress)
-        }.value
+        // Cancelling the caller stops the tiles too.
+        let work = Task.detached(priority: .userInitiated) { try await run(image, size: size, progress: progress) }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 
     @available(macOS 26.0, *)

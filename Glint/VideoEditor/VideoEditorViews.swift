@@ -858,28 +858,20 @@ private struct VideoTransport: View {
                 Text(Self.format(project.duration)).foregroundStyle(Color(white: 0.55))
                     .help("Playhead position / length of the edited video")
                 Spacer()
-                Menu {
-                    Picker("Timeline frames", selection: $state.rawFrames) {
-                        Text("Edited Frames").tag(false)
-                        Text("Raw Frames").tag(true)
-                    }
-                    .pickerStyle(.inline)
-                } label: {
+                // One click switches the timeline between the edited and the raw frames.
+                Button { state.rawFrames.toggle() } label: {
                     Image(systemName: state.rawFrames ? "photo" : "photo.badge.checkmark").font(.system(size: 13))
+                        .frame(width: 26, height: 24).contentShape(Rectangle())
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .foregroundStyle(Color(white: 0.6))
-                .help(state.rawFrames ? "The timeline shows the recording's own frames (no zooms, cursor or camera)"
-                                      : "The timeline shows the edited frames (zooms, cursor, camera); switch to the raw recording")
-                .padding(.trailing, 6)
+                .buttonStyle(TransportIconStyle(active: false))
+                .help(state.rawFrames ? "The timeline shows the recording's own frames (no zooms, cursor or camera). Click for the edited frames"
+                                      : "The timeline shows the edited frames (zooms, cursor, camera). Click for the raw recording")
+                .padding(.trailing, 2)
                 Button(action: actions.everyFrame) {
                     Image(systemName: "film").font(.system(size: 12.5))
-                        .foregroundStyle(state.timelineZoom > 0.999 ? Color.white : Color(white: 0.6))
-                        .frame(width: 24, height: 24).contentShape(Rectangle())
+                        .frame(width: 26, height: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(HoverButtonStyle())
+                .buttonStyle(TransportIconStyle(active: state.timelineZoom > 0.999))
                 .help(state.timelineZoom > 0.999 ? "Show the whole video" : "Every frame: one thumbnail per video frame")
                 .accessibilityLabel("Every frame")
                 .padding(.trailing, 4)
@@ -950,5 +942,29 @@ private struct VideoTransport: View {
     static func format(_ t: Double) -> String {
         let s = Int(max(t, 0).rounded(.down))
         return String(format: "%02d:%02d", s / 60, s % 60)
+    }
+}
+
+/// The transport bar's small icon buttons: on hover a light rounded square behind a white icon that grows; pressing
+/// squeezes it and it springs back.
+struct TransportIconStyle: ButtonStyle {
+    var active = false
+    func makeBody(configuration: Configuration) -> some View { IconBody(configuration: configuration, active: active) }
+
+    private struct IconBody: View {
+        let configuration: ButtonStyleConfiguration
+        let active: Bool
+        @State private var hovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(active || hovering ? Color.white : Color(white: 0.6))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.white.opacity(configuration.isPressed ? 0.2 : (hovering ? 0.12 : 0))))
+                .scaleEffect(configuration.isPressed ? 0.84 : (hovering ? 1.12 : 1))
+                .animation(.easeOut(duration: 0.12), value: hovering)
+                .animation(.spring(response: 0.25, dampingFraction: 0.55), value: configuration.isPressed)
+                .onHover { hovering = $0 }
+        }
     }
 }

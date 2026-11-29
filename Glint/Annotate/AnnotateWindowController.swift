@@ -44,6 +44,8 @@ final class AnnotateWindowController: NSWindowController, NSWindowDelegate, NSMe
     fileprivate var resizePreviewPending = false
     /// Resize › Enhance: the enhancement being made, and whether Resize waits for it to finish.
     fileprivate var enhanceTask: Task<Void, Never>?
+    /// Counts enhancements: only the latest one's progress shows.
+    fileprivate var enhanceGeneration = 0
     fileprivate var appliesWhenEnhanced = false
     fileprivate var estimateGeneration = 0
     /// The mode rail's choice. Crop and Resize go back to the mode before them.
@@ -1131,6 +1133,7 @@ extension AnnotateWindowController {
         estimateFileSize(result ?? source, current: false)
         enhanceTask?.cancel()
         enhanceTask = nil
+        enhanceGeneration += 1
         state.enhanceProgress = nil
         // Enhance (enlarging only): the smooth picture first, the enhanced one when it's ready.
         let out = state.outputPixels
@@ -1139,10 +1142,14 @@ extension AnnotateWindowController {
             return
         }
         state.enhanceProgress = 0
+        let generation = enhanceGeneration
         enhanceTask = Task { [weak self, weak state] in
             do {
                 let enhanced = try await SuperResolution.upscale(source, to: out) { p in
-                    Task { @MainActor in if state?.enhanceProgress != nil { state?.enhanceProgress = p } }
+                    Task { @MainActor in
+                        guard let self, self.enhanceGeneration == generation, let state, state.enhanceProgress != nil else { return }
+                        state.enhanceProgress = max(state.enhanceProgress ?? 0, p)
+                    }
                 }
                 guard !Task.isCancelled, let self, let state, self.resize === state else { return }
                 state.enhanceProgress = nil

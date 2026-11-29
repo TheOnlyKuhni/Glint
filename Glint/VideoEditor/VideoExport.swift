@@ -43,8 +43,13 @@ enum VideoExporter {
         VideoBitrate.screen(size: size, frameRate: frameRate, bitsPerPixel: bitsPerPixel[min(max(quality, 0), 3)])
     }
 
-    /// The rate a project plays at: its recording's, at most 60 (variable-rate screen recordings report up to 120).
-    static func sourceFrameRate(_ project: VideoProject) -> Int { Int(min(max(project.frameRate, 1), 60).rounded()) }
+    /// The rate the recording was made at. Screen recordings have a variable rate: one recorded at 60 fps can show a
+    /// single shorter frame interval (so `frameRate` says 120), but only a real 120 fps recording also averages more
+    /// than 60.
+    static func sourceFrameRate(_ project: VideoProject) -> Int {
+        let cap: Double = project.averageFrameRate > 65 ? 120 : 60
+        return Int(min(max(project.frameRate, 1), cap).rounded())
+    }
 
     static func estimatedBytes(project: VideoProject, scale: CGFloat, quality: Int, includeAudio: Bool, frameRate: Int? = nil) -> Double {
         let size = project.renderSize
