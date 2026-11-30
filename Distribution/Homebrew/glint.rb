@@ -1,5 +1,5 @@
-# Homebrew cask for Glint. Copy into a tap repository (github.com/TheOnlyKuhni/homebrew-glint, file Casks/glint.rb)
-# and update version + sha256 for each release (Tools/release.sh prints both). See docs/RELEASING.md.
+# Copy of the Homebrew cask. The live copy is Casks/glint.rb in github.com/TheOnlyKuhni/homebrew-glint,
+# which Tools/release.sh --publish updates. Keep this copy in step with it. See docs/RELEASING.md.
 cask "glint" do
   version "1.1"
   sha256 "dc254ffd675a3cb8d87cd6cfbc1f00ba0671009de1b7f6372df776084a9816d5"

@@ -3,7 +3,11 @@
 # Before running: raise MARKETING_VERSION (e.g. 0.2) and CURRENT_PROJECT_VERSION (+1) in Xcode,
 # and add release notes to CHANGELOG.md. See docs/RELEASING.md.
 # Optional: NOTARY_PROFILE=<notarytool keychain profile> notarizes the app (needs a Developer ID certificate).
+# Usage: Tools/release.sh            builds and signs the zip only
+#        Tools/release.sh --publish  also creates the GitHub release, pushes appcast.xml and updates the Homebrew tap
 set -euo pipefail
+PUBLISH=0
+[[ ${1:-} == --publish ]] && PUBLISH=1
 cd "$(dirname "$0")/.."
 REPO=TheOnlyKuhni/Glint
 DERIVED=build/DerivedData
@@ -58,14 +62,37 @@ open(path, "w").write(text.replace(marker, marker + item, 1))
 PY
 
 SHA=$(shasum -a 256 "$ZIP" | cut -d' ' -f1)
-cat <<NEXT
+echo "Built $ZIP (version $VERSION, build $BUILD), sha256 $SHA"
 
-Built $ZIP (version $VERSION, build $BUILD)
-sha256: $SHA
+if (( ! PUBLISH )); then
+  echo "Not published. Run with --publish to create the GitHub release, push appcast.xml and update the Homebrew tap."
+  exit 0
+fi
 
-Next:
-  1. gh release create v$VERSION "$ZIP" --repo $REPO --title "Glint $VERSION" --notes "See CHANGELOG.md"
-  2. git add appcast.xml && git commit -m "Release $VERSION" && git push
-     (push after the release exists, so the feed never points at a missing file)
-  3. Homebrew tap: set version "$VERSION" and sha256 "$SHA" in Casks/glint.rb
-NEXT
+[[ $(git branch --show-current) == main ]] || { echo "Publish from main."; exit 1; }
+
+# The release comes first, so the feed and the cask never point at a missing file.
+gh release create "v$VERSION" "$ZIP" --repo $REPO --title "Glint $VERSION" --notes "See CHANGELOG.md"
+git add appcast.xml
+git commit -m "Release $VERSION"
+git push
+
+# Homebrew tap: Casks/glint.rb in TheOnlyKuhni/homebrew-glint gets the new version and sha256.
+TAP=$(mktemp -d)
+trap 'rm -rf "$TAP"' EXIT
+gh repo clone TheOnlyKuhni/homebrew-glint "$TAP" -- --quiet
+python3 - "$TAP/Casks/glint.rb" "$VERSION" "$SHA" <<'PY'
+import re, sys
+path, version, sha = sys.argv[1:]
+text = open(path).read()
+text, n1 = re.subn(r'^(\s*version )"[^"]*"', lambda m: m.group(1) + f'"{version}"', text, count=1, flags=re.M)
+text, n2 = re.subn(r'^(\s*sha256 )"[^"]*"', lambda m: m.group(1) + f'"{sha}"', text, count=1, flags=re.M)
+assert n1 and n2, "version or sha256 line not found in Casks/glint.rb"
+open(path, "w").write(text)
+PY
+if ! git -C "$TAP" diff --quiet; then
+  git -C "$TAP" commit -am "glint $VERSION"
+  git -C "$TAP" push
+fi
+
+echo "Published Glint $VERSION and updated the Homebrew tap."

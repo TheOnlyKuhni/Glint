@@ -325,7 +325,17 @@ turning off Apple's shortcuts and a test capture. It asks you before changing an
 
 ### Homebrew
 
-A Homebrew cask is planned.
+Glint's cask lives in its own tap, [TheOnlyKuhni/homebrew-glint](https://github.com/TheOnlyKuhni/homebrew-glint). Homebrew
+doesn't load casks from a third-party tap until you trust it, so trust it once:
+
+```bash
+brew tap theonlykuhni/glint
+brew trust theonlykuhni/glint
+brew install --cask theonlykuhni/glint/glint
+```
+
+Update with `brew upgrade --cask glint`. To remove Glint together with its settings and caches,
+run `brew uninstall --zap --cask glint`.
 
 ### From source
 

@@ -89,13 +89,29 @@ have to click *Open Anyway* in Privacy & Security. To ship without that warning,
 
 ## Homebrew
 
-`Distribution/Homebrew/glint.rb` is a ready cask. Two ways to offer it:
+Users install from our own tap, `TheOnlyKuhni/homebrew-glint` (public repo, cask in `Casks/glint.rb`). Homebrew
+refuses casks from an untrusted tap, so users run `brew trust` once:
 
-- **Own tap (works now, once the repo is public):** create a public repo `TheOnlyKuhni/homebrew-glint`, copy the
-  file to `Casks/glint.rb`, and set `version` and `sha256` (printed by `Tools/release.sh`). Users install with
-  `brew install --cask theonlykuhni/glint/glint`. Update the two lines for each release.
-- **Official homebrew/cask:** needs a notarized app, a public repo with some popularity, and a pull request to
-  [Homebrew/homebrew-cask](https://github.com/Homebrew/homebrew-cask). Then `brew install --cask glint` works.
+```bash
+brew tap theonlykuhni/glint
+brew trust theonlykuhni/glint
+brew install --cask theonlykuhni/glint/glint
+```
+
+`Tools/release.sh --publish` updates the tap after the GitHub release exists: it sets `version` and `sha256` in
+`Casks/glint.rb` and pushes. Without `--publish` the script only builds and signs the zip. Normal commits to Glint
+don't touch the tap. Only a release does.
+
+The tap repo must exist and be public before the first `--publish`. Its files are in the sibling folder
+`homebrew-glint` (outside this repo), with `Casks/glint.rb` and a README. To create it once:
+
+```bash
+cd ../homebrew-glint && git init -b main && git add . && git commit -m "Add Glint cask"
+gh repo create TheOnlyKuhni/homebrew-glint --public --source . --push
+```
+
+The official homebrew/cask would need a notarized app, a public repo with some popularity, and a pull request to
+[Homebrew/homebrew-cask](https://github.com/Homebrew/homebrew-cask). Then `brew install --cask glint` works.
 
 `brew uninstall --zap --cask glint` removes the app and every file in the `zap` list. Keep that list in sync with
 `Glint/Support/Uninstaller.swift` and `Tools/uninstall.sh` whenever Glint starts storing something new.
